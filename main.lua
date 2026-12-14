@@ -1,4 +1,4 @@
--- Kitty Moveset Studio v5.8.0 | Descoberta por jogo, geração de clipes com poses e exportação em lote.
+-- Kitty Moveset Studio v5.8.1 | Descoberta por jogo, geração de clipes com poses e exportação em lote.
 -- Abra uma vez. O painel usa PlayerGui e o monitor acompanha o respawn.
 -- Relatórios de referências guardam IDs e nomes; poses locais usam o formato GMS-ANIMATION.
 local Players           = game:GetService("Players")
@@ -1029,7 +1029,7 @@ do
     for _, existing in ipairs(guiParent:GetChildren()) do
         if existing.Name == "Kitty_MovesetStudio" and existing:IsA("ScreenGui") and existing:GetAttribute("KittyInternal") == true then
             local revision = existing:GetAttribute("KittyRevision")
-            if revision == "5.8.0" and existing:GetAttribute("KittyAutoCapable")==true then
+            if revision == "5.8.1" and existing:GetAttribute("KittyAutoCapable")==true then
                 local panel = existing:FindFirstChild("Editor")
                 if not reopened and panel and panel:IsA("GuiObject") then
                     existing.Enabled = true
@@ -1058,7 +1058,7 @@ end
 -- Export state: identifiers are strings; no asset access is bypassed.
 local AnimationExport = (function()
     local E = {
-        version = "5.8.0", alive = true, busy = false,
+        version = "5.8.1", alive = true, busy = false,
         tracks = setmetatable({}, { __mode = "k" }),
         observed = {}, lastPlayed = nil, job = nil, statusSink = nil,
     }
@@ -1798,13 +1798,66 @@ local KittyIO = (function()
         end
         return nil
     end
-    local function uniquePath(base, runId, env)
-        local stem,extension=base:match("^(.*)(%.[%w]+)$")
-        stem,extension=stem or base,extension or ""
+    -- Logical queue run IDs are never used verbatim in physical file names.
+    -- FileName's documented contract is a name; nested output is delivered by
+    -- an independently verified byte copy, not assumed native folder support.
+    local MAX_RELATIVE_PATH = 240
+    local function reserved(component)
+        local stem=(component:match("^[^%.]+") or component):gsub(" +$",""):upper()
+        return stem=="CON" or stem=="PRN" or stem=="AUX" or stem=="NUL"
+            or stem=="CONIN$" or stem=="CONOUT$" or stem:match("^COM[1-9]$")~=nil
+            or stem:match("^LPT[1-9]$")~=nil
+            or stem=="COM¹" or stem=="COM²" or stem=="COM³"
+            or stem=="LPT¹" or stem=="LPT²" or stem=="LPT³"
+    end
+    function I.portableToken(value, maximum)
+        local limit=math.clamp(math.floor(tonumber(maximum) or 64),8,96)
+        local token=tostring(value or ""):gsub("[^A-Za-z0-9_-]","_"):gsub("_+","_")
+        token=token:gsub("^_+",""):gsub("_+$",""):sub(1,limit)
+        if token=="" then token="item" end
+        if reserved(token) then token="k_"..token:sub(1,limit-2) end
+        return token
+    end
+    function I.validateNativePath(path)
+        if type(path)~="string" or #path==0 then return false,"empty_native_path" end
+        if #path>MAX_RELATIVE_PATH then return false,"native_relative_path_too_long" end
+        if path:sub(1,1)=="/" or path:sub(-1)=="/" or path:find("//",1,true) then
+            return false,"native_path_must_be_relative_components"
+        end
+        if path:find('[<>:"\\|?*%z\1-\31\127]') then return false,"native_path_forbidden_character" end
+        for component in path:gmatch("[^/]+") do
+            if component=="." or component==".." then return false,"native_path_traversal" end
+            if component:match("[%. ]$") then return false,"native_path_trailing_dot_or_space" end
+            if #component>255 then return false,"native_path_component_too_long" end
+            if reserved(component) then return false,"native_path_reserved_name" end
+        end
+        local extension=path:match("(%.[A-Za-z0-9]+)$")
+        if not extension or extension:lower()~=".rbxl" and extension:lower()~=".rbxm" then
+            return false,"unsupported_native_extension"
+        end
+        return true
+    end
+    local function uniquePath(base, destinationFolder, originalStem, env)
+        local valid,problem=I.validateNativePath(base)
+        if not valid then return nil,problem end
+        local extension=base:match("(%.[A-Za-z0-9]+)$"):lower()
         for _=1,8 do
-            local path=stem.."_"..runId.."_"..I.newRunId("file",env)..extension
-            local before=fileState(path,env)
-            if before~=true then return path,before==false and "absent_before_call" or "unique_name_preflight_unavailable" end
+            local name=I.newRunId("k",env)..extension
+            local directory=destinationFolder~="" and destinationFolder.."/" or ""
+            local room=MAX_RELATIVE_PATH-#directory-#name-1
+            if room<1 then return nil,"native_relative_path_too_long" end
+            local prefix=I.portableToken(originalStem,54):sub(1,math.min(54,room))
+            local path=directory..prefix.."_"..name
+            local validFinal,finalProblem=I.validateNativePath(path)
+            if not validFinal then return nil,finalProblem end
+            local before=fileState(name,env)
+            local targetBefore=path==name and before or fileState(path,env)
+            if before~=true and targetBefore~=true then
+                return {nativeFile=name,expectedFile=path,
+                    placement=path==name and "direct_root" or "root_then_copy",
+                    freshness=before==false and "absent_before_call" or "unique_name_preflight_unavailable",
+                    destinationFreshness=targetBefore==false and "absent_before_call" or "unique_name_preflight_unavailable"}
+            end
         end
         return nil,"could_not_reserve_fresh_name"
     end
@@ -1828,7 +1881,7 @@ local KittyIO = (function()
             if contents and verification.valid and previous==contents then
                 verification.stableReadback=true
                 verification.digest,verification.digestUnavailable=hashBytes(contents,env)
-                return verification
+                return verification,nil,contents
             end
             previous=contents
             if options.isCancelled and options.isCancelled() then break end
@@ -1837,18 +1890,171 @@ local KittyIO = (function()
         end
         return nil,last or {error="readback_unavailable",structureVerified=false}
     end
-    -- Revalidation never starts another saveinstance invocation.
-    function I.recheckPending(options,env)
-        local pending=I.pendingNative
-        if not pending then return {status="none"} end
-        if pending.state~="completion_unconfirmed" then
-            return {status="pending",expectedFile=pending.expectedFile,runId=pending.runId,reason="native_call_has_not_returned"}
+    local function descriptor(record)
+        return {expectedFile=record.expectedFile,nativeFile=record.nativeFile or record.expectedFile,
+            runId=record.runId,placement=record.placement or "legacy_exact_path",freshness=record.freshness}
+    end
+    local function validateDescriptor(record)
+        if type(record)~="table" then return false,"invalid_native_record" end
+        local finalOK,finalError=I.validateNativePath(record.expectedFile)
+        if not finalOK then return false,finalError end
+        local native=record.nativeFile or record.expectedFile
+        local nativeOK,nativeError=I.validateNativePath(native)
+        if not nativeOK then return false,nativeError end
+        local finalExt=record.expectedFile:match("(%.[A-Za-z0-9]+)$"):lower()
+        local nativeExt=native:match("(%.[A-Za-z0-9]+)$"):lower()
+        if finalExt~=nativeExt then return false,"native_record_extension_mismatch" end
+        if record.placement=="root_then_copy" then
+            if native:find("/",1,true) or not native:match("^[A-Za-z0-9_-]+%.rbx[ml]$") then
+                return false,"native_record_placement_mismatch"
+            end
+            local finalName=record.expectedFile:match("([^/]+)$")
+            local suffix="_"..native
+            -- Exact-name root_then_copy descriptors remain readable; new
+            -- exports preserve a portable human-readable prefix plus this
+            -- complete unique suffix. The unique name is never truncated.
+            if finalName~=native then
+                local prefix=finalName:sub(1,#finalName-#suffix)
+                if #finalName<=#suffix or finalName:sub(-#suffix)~=suffix or not prefix:match("^[A-Za-z0-9_-]+$") then
+                    return false,"native_record_placement_mismatch"
+                end
+            end
+        elseif native~=record.expectedFile then
+            return false,"native_record_unknown_placement"
         end
-        local verification=confirm(pending.expectedFile,{verifySeconds=options and options.verifySeconds or 0.2},pending.environment or env)
-        if not verification then return {status="pending",expectedFile=pending.expectedFile,runId=pending.runId} end
-        I.pendingNative=nil
-        return {status="saved",file=pending.expectedFile,runId=pending.runId,verification=verification,
-            completion="late_readback",structureVerified=false,geometryVerified=false}
+        return true
+    end
+    local function destinationFolder(path,env)
+        local folder=path:match("^(.*)/[^/]+$")
+        if not folder then return true end
+        local probe=api(env,"isfolder",isfolder)
+        local maker=api(env,"makefolder",makefolder)
+        -- Providers without directory APIs still get one ordinary write; a
+        -- missing directory is then an explicit copy failure from writefile.
+        if type(probe)~="function" or type(maker)~="function" then return true end
+        local current=""
+        for component in folder:gmatch("[^/]+") do
+            current=current=="" and component or current.."/"..component
+            local read,exists=pcall(probe,current)
+            if not read or exists~=true then
+                local made,value=pcall(maker,current)
+                if not made or value==false then return false,"destination_directory_create_failed",tostring(value) end
+                local checked,found=pcall(probe,current)
+                if not checked or found~=true then return false,"destination_directory_unconfirmed" end
+            end
+        end
+        return true
+    end
+    local function settle(pending,verification,contents,options,env)
+        local result=descriptor(pending)
+        result.nativeCompleted=true;result.nativeVerification=verification
+        result.structureVerified=false;result.geometryVerified=false
+        if options.isCancelled and options.isCancelled() then
+            result.status="cancelled";result.reason="cancelled_after_native_readback"
+            return result
+        end
+        if result.expectedFile==result.nativeFile then
+            result.status="saved";result.file=result.expectedFile;result.verification=verification
+            return result
+        end
+        pending.phase="copying_confirmed_native"
+        local function copyFailed(code,detail)
+            result.status="failed";result.error="native_destination_copy_failed"
+            result.copyError=code;result.copyDetail=detail
+            result.note="O arquivo nativo confirmado permanece na raiz; o destino solicitado nao foi confirmado."
+            return result
+        end
+        local reader=api(env,"readfile",readfile)
+        local writer=api(env,"writefile",writefile)
+        if type(reader)~="function" then return copyFailed("readfile_unavailable") end
+        local before=fileState(result.expectedFile,env)
+        local wrote=false
+        if before==true then
+            local ok,existing=pcall(reader,result.expectedFile)
+            if not ok or type(existing)~="string" then return copyFailed("destination_readback_failed",tostring(existing)) end
+            if existing~=contents then return copyFailed("destination_exists_with_different_bytes") end
+        else
+            if before~=false then return copyFailed("destination_freshness_unavailable") end
+            if type(writer)~="function" then return copyFailed("writefile_unavailable") end
+            local folders,folderError,folderDetail=destinationFolder(result.expectedFile,env)
+            if not folders then return copyFailed(folderError,folderDetail) end
+            if options.isCancelled and options.isCancelled() then
+                result.status="cancelled";result.reason="cancelled_before_native_copy";return result
+            end
+            -- Directory creation may yield; recheck the destination immediately
+            -- before writing and never replace another operation's file.
+            local current=fileState(result.expectedFile,env)
+            if current~=false then
+                local ok,existing=pcall(reader,result.expectedFile)
+                if not ok or existing~=contents then return copyFailed("destination_changed_before_copy") end
+            else
+                local ok,value=pcall(writer,result.expectedFile,contents)
+                if not ok or value==false then return copyFailed("destination_write_failed",tostring(value)) end
+                wrote=true
+            end
+            local read,actual=pcall(reader,result.expectedFile)
+            if not read or type(actual)~="string" then return copyFailed("destination_readback_failed",tostring(actual)) end
+            if actual~=contents then return copyFailed("destination_readback_mismatch") end
+        end
+        local stable,second=pcall(reader,result.expectedFile)
+        if not stable or type(second)~="string" then return copyFailed("destination_second_readback_failed",tostring(second)) end
+        if second~=contents then return copyFailed("destination_changed_during_readback") end
+        result.status="saved";result.file=result.expectedFile
+        result.verification={valid=true,format=verification.format,bytes=#contents,verification="copied_native_byte_readback",
+            destinationReadback=true,byteExactCopy=true,stableReadback=true,nativeStableReadback=true,digest=verification.digest,
+            digestUnavailable=verification.digestUnavailable,structureVerified=false,geometryVerified=false,
+            destinationAction=wrote and "copied" or "already_matching",
+            note="Bytes do destino conferidos com o arquivo nativo confirmado; sem validacao de geometria ou referencias."}
+        result.nativeSourcePreserved=true
+        return result
+    end
+    local function recheck(record,options,env)
+        options=options or {}
+        local valid,problem=validateDescriptor(record)
+        if not valid then
+            local result=descriptor(record)
+            result.status="pending";result.uncertain=true;result.error="invalid_pending_native_path";result.detail=problem
+            return result
+        end
+        if record.state=="call_pending" or record.verifying then
+            local result=descriptor(record)
+            result.status="pending";result.reason=record.verifying and "native_verification_in_progress" or "native_call_has_not_returned"
+            return result
+        end
+        record.verifying=true
+        local verification,last,contents=confirm(record.nativeFile or record.expectedFile,
+            {verifySeconds=options.verifySeconds or 0.2,isCancelled=options.isCancelled},env)
+        if not verification then
+            record.verifying=nil
+            local result=descriptor(record)
+            result.status="pending";result.verification=last;result.error="native_completion_unconfirmed"
+            return result
+        end
+        local result=settle(record,verification,contents,options,env)
+        record.verifying=nil
+        if I.pendingNative==record then I.pendingNative=nil end
+        return result
+    end
+    -- Revalidation and restoration only inspect/copy recorded exact paths. They
+    -- never start another saveinstance, including after a copy/readback failure.
+    function I.recheckPending(options,env)
+        options=options or {}
+        local pending=I.pendingNative
+        if options.record~=nil and type(options.record)~="table" then
+            return {status="pending",uncertain=true,error="invalid_native_record"}
+        end
+        if pending and options.record and (pending.expectedFile~=options.record.expectedFile
+            or (pending.nativeFile or pending.expectedFile)~=(options.record.nativeFile or options.record.expectedFile)) then
+            return {status="blocked",error="different_native_save_pending",expectedFile=pending.expectedFile,nativeFile=pending.nativeFile}
+        end
+        if not pending and options.record then
+            -- A persisted descriptor is data, not a mutable in-flight lock.
+            pending=table.clone(options.record);pending.verifying=nil
+        end
+        if not pending then return {status="none"} end
+        local result=recheck(pending,options,pending.environment or env)
+        if result.nativeCompleted then result.completion="late_readback" end
+        return result
     end
     function I.saveNative(object, options, env)
         options=options or {}
@@ -1857,79 +2063,75 @@ local KittyIO = (function()
         local baseKey=table.concat(options.basePaths or {},"\n")
         if I.pendingNative then
             local pending=I.pendingNative
-            -- A returned call may finish writing later. Only recheck its exact
-            -- unique file; an invocation that has not returned stays blocked.
-            local verification
-            if pending.state=="completion_unconfirmed" then
-                verification=confirm(pending.expectedFile,{verifySeconds=options.recheckSeconds or 0.2},pending.environment or env)
-            end
-            if verification then
-                local completed={status="saved",file=pending.expectedFile,runId=pending.runId,
-                    verification=verification,completion="late_readback",structureVerified=false}
+            local completed=I.recheckPending({verifySeconds=options.recheckSeconds or 0.2},env)
+            if completed.nativeCompleted then
                 output.lateCompletion=completed
-                I.pendingNative=nil
                 if pending.object==object and pending.runId==output.runId and pending.baseKey==baseKey then
-                    output.status="saved";output.file=pending.expectedFile;output.expectedFile=pending.expectedFile
-                    output.verification=verification;output.attempts=pending.attempts
-                    output.resumedSameOperation=true
+                    for key,value in pairs(completed) do output[key]=value end
+                    output.attempts=pending.attempts;output.resumedSameOperation=true
                     return output
                 end
-                -- A different object/run/path receives a new save. Never label
-                -- the completed snapshot as the newly requested model.
             else
                 output.status="blocked";output.error="previous_native_save_pending"
-                output.blockedBy=pending.expectedFile
+                output.blockedBy=pending.expectedFile;output.nativeFile=pending.nativeFile
                 return output
             end
         end
         local saver=api(env,"saveinstance",saveinstance)
         if type(saver)~="function" then output.status="unavailable";output.error="saveinstance_unavailable";return output end
-        for _, base in ipairs(options.basePaths or {}) do
+        local bases=options.basePaths or {}
+        local first=bases[1]
+        local firstOK,firstError=I.validateNativePath(first)
+        if not firstOK then output.status="failed";output.error=firstError;return output end
+        local folder=first:match("^(.*)/[^/]+$") or ""
+        local originalStem=first:match("([^/]+)$"):gsub("%.[A-Za-z0-9]+$","")
+        for _,base in ipairs(bases) do
             if options.isCancelled and options.isCancelled() then output.status="cancelled";return output end
-            local path,freshness=uniquePath(base,output.runId,env)
-            if not path then
-                output.attempts[#output.attempts+1]={base=base,status="rejected",error=freshness}
+            local plan,problem=uniquePath(base,folder,originalStem,env)
+            if not plan then
+                output.attempts[#output.attempts+1]={base=base,status="rejected",error=problem}
                 continue
             end
             local settings={}
             for key,value in pairs(options.settings or {}) do settings[key]=value end
-            settings.FileName=path
-            local attempt={file=path,status="calling",freshness=freshness,startedAt=now(env)}
+            settings.FileName=plan.nativeFile
+            local attempt={file=plan.expectedFile,nativeFile=plan.nativeFile,status="calling",freshness=plan.freshness,
+                placement=plan.placement,startedAt=now(env)}
             output.attempts[#output.attempts+1]=attempt
-            output.expectedFile=path
+            for key,value in pairs(plan) do output[key]=value end
+            local pending={expectedFile=plan.expectedFile,nativeFile=plan.nativeFile,placement=plan.placement,
+                freshness=plan.freshness,runId=output.runId,state="call_pending",phase="intent_checkpoint",
+                object=object,baseKey=baseKey,environment=env,attempts=output.attempts}
+            I.pendingNative=pending
             if options.onNativeAttempt then
-                local recorded,accepted=pcall(options.onNativeAttempt,{expectedFile=path,runId=output.runId,freshness=freshness})
+                local recorded,accepted=pcall(options.onNativeAttempt,descriptor(pending))
                 if not recorded or accepted~=true then
                     attempt.status="not_started";attempt.error="native_intent_checkpoint_failed"
-                    output.status="failed";output.error=attempt.error;return output
+                    I.pendingNative=nil;output.status="failed";output.error=attempt.error;return output
                 end
                 if options.isCancelled and options.isCancelled() then
-                    attempt.status="not_started";output.status="cancelled";return output
+                    attempt.status="not_started";I.pendingNative=nil;output.status="cancelled";return output
                 end
             end
-            I.pendingNative={expectedFile=path,runId=output.runId,state="call_pending",
-                object=object,baseKey=baseKey,environment=env,attempts=output.attempts}
+            pending.phase="native_call"
             local ok,value=pcall(saver,object,settings)
             attempt.callReturned=true;attempt.callSucceeded=ok and value~=false
             attempt.durationSeconds=math.max(0,now(env)-attempt.startedAt)
             if not attempt.callSucceeded then
                 attempt.status="failed";attempt.error=tostring(value)
                 I.pendingNative=nil
-                -- Explicit rejection/exception permits a new, uniquely named
-                -- fallback attempt. A normal nil return is not a rejection.
+                -- Only explicit rejection/exception permits a different native
+                -- attempt. nil is normal and unknown completion stays pending.
             else
-                I.pendingNative.state="completion_unconfirmed"
-                local verification,problem=confirm(path,options,env)
-                if verification then
-                    attempt.status="saved";attempt.verification=verification
-                    output.status="saved";output.file=path;output.verification=verification
-                    I.pendingNative=nil
-                    return output
+                pending.state="completion_unconfirmed";pending.phase="native_readback"
+                local result=recheck(pending,options,env)
+                for key,entry in pairs(result) do output[key]=entry end
+                attempt.status=result.status;attempt.verification=result.verification
+                attempt.nativeVerification=result.nativeVerification;attempt.copyError=result.copyError
+                attempt.nativeCompleted=result.nativeCompleted
+                if result.status=="pending" then
+                    output.note="A chamada retornou, mas os bytes nativos nao foram confirmados. Nenhum fallback foi iniciado."
                 end
-                attempt.status="pending";attempt.verification=problem
-                output.status="pending";output.verification=problem
-                output.error="native_completion_unconfirmed"
-                output.note="A chamada retornou, mas o conteudo nao foi confirmado. Nenhum fallback concorrente foi iniciado."
                 return output
             end
         end
@@ -1939,6 +2141,105 @@ local KittyIO = (function()
     return I
 end)()
 -- KITTY_TEST_END native_io
+
+-- KITTY_TEST_BEGIN manual_gate
+local KittyManualGate = (function()
+-- Manual jobs depend on live ownership. Historical queue uncertainty is retained,
+-- but it is not treated as evidence of a currently executing native/API call.
+local G={version="5.8.1"}
+
+function G.nativeBlock(io)
+    local pending=io and io.pendingNative
+    if not pending then return nil end
+    local live=pending.state=="call_pending"
+    return {status="blocked",state=pending.state or "unknown",currentSession=true,
+        reason=live and "native_call_in_flight" or "native_completion_unconfirmed",
+        expectedFile=pending.expectedFile,nativeFile=pending.nativeFile,runId=pending.runId,phase=pending.phase,copyError=pending.copyError,
+        callInFlight=live,completionConfirmed=false,structureVerified=false,geometryVerified=false}
+end
+
+-- The caller already owns E.busy/job. With AUTO off there is no background
+-- coordinator to verify a late native file, so an explicit native action may
+-- recheck/copy that exact invocation before deciding whether it is blocked.
+function G.refreshNative(io)
+    local block=G.nativeBlock(io)
+    if block and block.state=="completion_unconfirmed" and io and type(io.recheckPending)=="function" then
+        local ok,result=pcall(io.recheckPending,{verifySeconds=0.2})
+        return G.nativeBlock(io),ok and result or {status="pending",error=tostring(result)}
+    end
+    return block,nil
+end
+
+local function refused(reason,message,block)
+    return {ready=false,reason=reason,message=message,nativeAllowed=block==nil,nativeBlock=block}
+end
+
+function G.inspect(E,io)
+    E=E or {}
+    local block=G.nativeBlock(io)
+    if E.alive==false then return refused("interface_unloaded","A interface foi descarregada.",block) end
+    if E.busy then return refused("job_in_progress","Uma exportacao esta em execucao. Aguarde ou cancele pelo botao ativo.",block) end
+    if E.autoStarting then return refused("auto_initializing","AUTO ainda esta inicializando o journal.",block) end
+    if E.manualPreparation then return refused("manual_preparing","Outra preparacao manual ainda esta em andamento.",block) end
+    if E.pendingAnimationFetch then
+        return refused("animation_fetch_in_flight","Uma chamada real de animacao ainda nao retornou. Aguarde sua conclusao.",block)
+    end
+    if block and block.callInFlight then
+        return refused("native_call_in_flight","Uma chamada saveinstance desta sessao ainda esta em execucao.",block)
+    end
+    local auto=E.auto
+    if auto and auto.worker then return refused("automatic_worker_active","AUTO ainda esta concluindo seu worker atual.",block) end
+    if auto and auto.captureStarting then return refused("automatic_capture_preparing","A captura AUTO ainda esta sendo preparada.",block) end
+    local historical
+    if auto and auto.queue and type(auto.queue.status)=="function" then
+        local ok,status=pcall(auto.queue.status,auto.queue)
+        if not ok or type(status)~="table" then return refused("automatic_state_unreadable","Nao foi possivel consultar o estado atual do AUTO.",block) end
+        local active=status.active
+        if active and active.state~="pending" then return refused("automatic_lease_active","AUTO possui uma lease em execucao; aguarde o worker.",block) end
+        if active then
+            historical={kind=active.kind,id=active.id,revision=active.revision,state=active.state,
+                pendingReason=active.pendingReason,uncertain=active.uncertain==true,settlement="unchanged"}
+        end
+    end
+    return {ready=true,nativeAllowed=block==nil,nativeBlock=block,historicalAutoPending=historical,
+        message=block and "Exportacoes sem saveinstance podem continuar; novos arquivos nativos aguardam confirmacao." or "Exportacao manual disponivel."}
+end
+
+function G.prepare(E,io)
+    local before=G.inspect(E,io)
+    if not before.ready then return false,before end
+    if not E.auto or type(E.auto.prepareManual)~="function" then return true,before end
+    -- stopCapture may yield while finalizing its metadata. Reserve the same
+    -- ownership fields checked by AUTO, startup and every manual category.
+    local previousJob=E.job
+    local reservation={kind="manual_preparation",cancelled=false}
+    E.manualPreparation=reservation;E.busy=true;E.job=reservation
+    local ok,accepted,detail=pcall(E.auto.prepareManual,E.auto)
+    local owned=E.manualPreparation==reservation and E.job==reservation
+    if E.manualPreparation==reservation then E.manualPreparation=nil end
+    if E.job==reservation then E.job=previousJob;E.busy=false end
+    if not owned then return false,refused("manual_ownership_changed","A posse do IO mudou durante a preparacao; nenhum provedor manual foi iniciado.",G.nativeBlock(io)) end
+    if not ok then return false,refused("manual_preparation_error","Falha ao preparar AUTO: "..tostring(accepted):sub(1,300),G.nativeBlock(io)) end
+    if accepted~=true then return false,refused(detail or "automatic_preparation_refused","AUTO ainda possui trabalho em execucao; aguarde ou pause a coleta.",G.nativeBlock(io)) end
+    if reservation.cancelled then return false,refused("manual_preparation_cancelled","Preparacao manual cancelada.",G.nativeBlock(io)) end
+    -- Recheck after the yield; do not clear a new worker/provider or claim that
+    -- a historical native lease was completed just to release the interface.
+    local after=G.inspect(E,io)
+    return after.ready,after
+end
+
+function G.blockedResult(category,block,folder)
+    assert(type(block)=="table","Native block descriptor required")
+    return {status="blocked",nativeStatus="blocked",category=category,folder=folder,
+        reason=block.reason or "native_pending",error="Novo saveinstance bloqueado pela operacao nativa atual.",
+        blockedBy=block.expectedFile,nativeBlock=block,geometryVerified=false,structureVerified=false,
+        summary={discovered=0,processed=0,saved=0,failed=0,unverified=0,blocked=1,incomplete=true,
+            warnings={"Pendencia nativa preservada. Nenhum novo saveinstance foi chamado para esta categoria."}}}
+end
+return G
+
+end)()
+-- KITTY_TEST_END manual_gate
 
 -- KITTY_TEST_BEGIN chunked_animation
 local KittyChunkedAnimation = (function()
@@ -2323,7 +2624,7 @@ end
 -- The caller supplies disk/HTTP adapters. This module never plays or records audio.
 local AudioBulk = (function()
     -- Kitty audio exporter; existing GMS data schema stays compatible.
-    local A = { version = "5.8.0", format = "GMS-AUDIO-BUNDLE" }
+    local A = { version = "5.8.1", format = "GMS-AUDIO-BUNDLE" }
     local LIMIT = { nodes = 50000, scanned = 250000, media = 10000, depth = 256,
         curve = 4096, notes = 10000, text = 1024 * 1024, attributes = 512,
         binary = 32 * 1024 * 1024, manifest = 32 * 1024 * 1024, clipboard = 8 * 1024 * 1024 }
@@ -5350,7 +5651,7 @@ end
 local gui = mk("ScreenGui", { Name = "Kitty_MovesetStudio", ResetOnSpawn = false, IgnoreGuiInset = true,
     DisplayOrder = 999998, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
 gui:SetAttribute("KittyInternal",true)
-gui:SetAttribute("KittyRevision","5.8.0")
+gui:SetAttribute("KittyRevision","5.8.1")
 gui:SetAttribute("KittyAutoCapable",true)
 pcall(function() gui.Parent = guiParent() end)
 if not gui.Parent then pcall(function() gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end) end
@@ -5363,7 +5664,7 @@ edge(root, TH.accent, 2)
 -- top bar
 local bar = mk("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = TH.panel, BorderSizePixel = 0 }, root)
 edge(bar, TH.line, 1)
-label(bar, "KITTY MOVESET 5.8.0", { Size = UDim2.new(0, 240, 1, 0), Position = UDim2.fromOffset(10, 0), TextSize = 13 })
+label(bar, "KITTY MOVESET 5.8.1", { Size = UDim2.new(0, 240, 1, 0), Position = UDim2.fromOffset(10, 0), TextSize = 13 })
 local enableBtn = button(bar, masterEnabled and "ENABLED" or "DISABLED",
     { Size = UDim2.fromOffset(78, 22), Position = UDim2.fromOffset(250, 4),
       BackgroundColor3 = masterEnabled and TH.green or TH.card, TextColor3 = masterEnabled and TH.bg or TH.text })
@@ -6444,7 +6745,7 @@ local Factory = {}
 
 function Factory.new(codec)
     assert(type(codec)=="table" and type(codec.snapshot)=="function", "VFXCodec ausente.")
-    local B={version="5.8.0",format="GMS-VFX-BUNDLE"}
+    local B={version="5.8.1",format="GMS-VFX-BUNDLE"}
     local LIMIT={scanned=250000,effects=5000,nodes=20000,totalNodes=200000,
         warnings=10000,depth=128,bundleBytes=32*1024*1024,clipboardBytes=8*1024*1024,
         captureNodes=10000,events=100000,connections=25000,captureSeconds=60}
@@ -7870,19 +8171,20 @@ end)()
     AnimationExport.vfx=modules.ui.mount(modules.bulk,{
         parent=gui,visible=false,runtime=Kitty,storageRoot=Kitty.storageRoot,
         isBusy=function()
-            if AnimationExport.auto and not AnimationExport.auto:prepareManual() then return true end
-            return AnimationExport.busy==true
+            if AnimationExport.busy then return true end
+            local ready=KittyManualGate.prepare(AnimationExport,KittyIO)
+            return not ready
         end,
     })
 end
 
 -- =====================================================================
--- KITTY PLACE SNAPSHOT  |  5.8.0
+-- KITTY PLACE SNAPSHOT  |  5.8.1
 -- Single native Roblox .rbxl of the client-visible DataModel. No server
 -- privilege elevation, remote-event replay or undisclosed telemetry.
 -- =====================================================================
 local KittyPlaceSnapshot = (function()
-    local S = { version = "5.8.0" }
+    local S = { version = "5.8.1" }
     local function makeDir(path)
         if type(isfolder) ~= "function" or type(makefolder) ~= "function" then
             return false
@@ -7946,7 +8248,7 @@ local KittyPlaceSnapshot = (function()
         local place = tostring(game.PlaceId)
         local runId = opts.runId or KittyIO.newRunId("snapshot",opts.environment)
         local doc = {
-            format = "KITTY-CLIENT-PLACE-SNAPSHOT", version = 1, exporterVersion="5.8.0",runId=runId,
+            format = "KITTY-CLIENT-PLACE-SNAPSHOT", version = 1, exporterVersion="5.8.1",runId=runId,
             createdUtc = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             universeId = tostring(game.GameId), placeId = place,
             sourceScope = "client_visible_replicated_state_only",
@@ -7968,11 +8270,13 @@ local KittyPlaceSnapshot = (function()
         local directoryOK,nestedOK=pcall(makeDir,path)
         local targets={}
         local basename="Kitty_Place_"..place..".rbxl"
-        if directoryOK and nestedOK then targets[#targets+1]=path.."/"..basename end
+        targets[#targets+1]=path.."/"..basename -- Preserve the requested destination even if directory creation failed.
         targets[#targets+1]=basename
         local result=KittyIO.saveNative(game,{basePaths=targets,settings=doc.options,runId=runId,
             isCancelled=stopped,verifySeconds=opts.verifySeconds,onNativeAttempt=opts.onNativeAttempt},opts.environment)
         doc.status=result.status;doc.nativeFile=result.file;doc.expectedNativeFile=result.expectedFile
+        doc.nativeStagingFile=result.nativeFile;doc.placement=result.placement;doc.nativeCompleted=result.nativeCompleted
+        doc.nativeVerification=result.nativeVerification;doc.copyError=result.copyError;doc.copyDetail=result.copyDetail
         doc.triedFiles=result.attempts;doc.verification=result.verification
         doc.error=result.error;doc.blockedBy=result.blockedBy;doc.lateCompletion=result.lateCompletion
         if result.note then doc.warnings[#doc.warnings+1]=result.note end
@@ -7984,7 +8288,7 @@ local KittyPlaceSnapshot = (function()
         if doc.inventory.truncated then
             doc.warnings[#doc.warnings+1]="Inventario de comparacao atingiu o limite; nao representa cobertura total."
         end
-        if directoryOK and nestedOK and type(writefile)=="function" then
+        if type(writefile)=="function" then -- Native copy may have created the destination after the initial directory attempt.
             local out=path.."/snapshot_manifest.json"
             doc.manifestFile=out;doc.manifestVerification="byte_readback"
             local ok,problem=pcall(function()
@@ -8699,7 +9003,7 @@ local KittyModelBulk = (function()
         end
         local basePaths={}
         local dirOK,dirExists=pcall(function()return type(isfolder)=="function" and isfolder(folder)end)
-        if dirOK and dirExists then basePaths[#basePaths+1]=folder.."/"..filename end
+        basePaths[#basePaths+1]=folder.."/"..filename -- Native staging copies into the requested folder or reports failure.
         basePaths[#basePaths+1]="Kitty3D_"..safe(tostring(game.PlaceId)).."_"..filename
         local report
         if cloneError then report={status="unavailable",error=cloneError,attempts={}}
@@ -8718,6 +9022,7 @@ local KittyModelBulk = (function()
             end
         end
         document.native={status=report.status,file=report.file,expectedFile=report.expectedFile,
+            nativeFile=report.nativeFile,placement=report.placement,runId=report.runId,nativeCompleted=report.nativeCompleted,copyError=report.copyError,copyDetail=report.copyDetail,nativeVerification=report.nativeVerification,
             verification=report.verification,structureVerified=false,geometryVerified=false}
         local captured=document.summary or {}
         local physical=document.physicalConfig or {}
@@ -8729,7 +9034,7 @@ local KittyModelBulk = (function()
             note="Readable nil and intentional outside_export references are recorded separately, not invented or treated as read loss."}
         coverage.complete=coverage.scanComplete and coverage.metadataCaptureComplete and coverage.referenceCaptureComplete and coverage.pcdCaptureComplete
         document.captureCoverage=coverage
-        local sidecarFolder=folder.."/integrity/"..runId.."_"..safe(filename):sub(1,32)
+        local sidecarFolder=folder.."/integrity/"..KittyIO.portableToken(runId,32).."_"..safe(filename):sub(1,24)
         local sidecarOK,storage=pcall(integrity.writeSidecar,document,payloads or {},sidecarFolder)
         if not sidecarOK then storage={status="partial",error=tostring(storage)} end
         report.integrity={storage=storage,storageComplete=storage.status=="readback_verified",coverage=coverage,
@@ -8748,7 +9053,7 @@ local KittyModelBulk = (function()
         local dest = o.outputPath or ("Kitty/models_" .. stamp)
         local runId=o.runId or KittyIO.newRunId("models",o.environment)
         local doc = {
-            format = "KITTY-3D-MANIFEST", version = 1, exporterVersion="5.8.0",runId=runId,
+            format = "KITTY-3D-MANIFEST", version = 1, exporterVersion="5.8.1",runId=runId,
             structureVerified=false,geometryVerified=false,
             createdUtc = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             universeId = tostring(game.GameId), placeId = tostring(game.PlaceId),
@@ -8839,10 +9144,10 @@ local KittyModelBulk = (function()
         assert(directory(folder),"Automatic model folder unavailable")
         local rootOnly=nameOf(object):lower()=="resources" or o.rootOnly==true
         local plan=rootOnly and integrity.planResourceRoots(object) or nil
-        local doc={format="KITTY-3D-MANIFEST",version=1,exporterVersion="5.8.0",source="automatic_single_object",
+        local doc={format="KITTY-3D-MANIFEST",version=1,exporterVersion="5.8.1",source="automatic_single_object",
             sourcePath=o.sourcePath,derivation=o.derivation,models={},summary={discovered=1,processed=1},
             structureVerified=false,geometryVerified=false}
-        local state,location,native=saveOne(object,"model.rbxm",folder,owner~=nil or o.localAvatar==true,
+        local state,location,native=saveOne(object,safe(nameOf(object))..".rbxm",folder,owner~=nil or o.localAvatar==true,
             o.runId or KittyIO.newRunId("automodel"),o.isCancelled,o.environment,
             {rootOnly=rootOnly,capturePcd=o.capturePcd,resourcePlan=plan and plan.document,onNativeAttempt=o.onNativeAttempt})
         local row={name=nameOf(object),className=object.ClassName,originalPath=o.sourcePath or originalPath(object),
@@ -9081,8 +9386,14 @@ local KittyRigBridge = (function()
                     end
                 end
                 if not existing then
+                    local nativeBlock=job.nativeSavesBlocked or KittyManualGate.nativeBlock(KittyIO)
                     local already=job.rigLinkSaveCount or 0
-                    if already>=stats.maxModels then
+                    if nativeBlock then
+                        existing={status="blocked",reason=nativeBlock.reason,expectedFile=nativeBlock.expectedFile,
+                            nativeBlock=nativeBlock,structureVerified=false,geometryVerified=false,
+                            note="Vinculo preservado; nenhum novo saveinstance para este rig enquanto ha pendencia nativa atual."}
+                        stats.blocked=(stats.blocked or 0)+1
+                    elseif already>=stats.maxModels then
                         existing={status="limit",error="Limite de 100 modelos vinculados por lote."}
                     else
                         job.rigLinkSaveCount=already+1
@@ -10048,7 +10359,7 @@ end)()
 local KittyAutoController = (function()
 -- Continuous collection coordinator. All engine, IO and scheduling effects are injected.
 -- Observed changes remain dirty until their exact revision has an explicit outcome.
-local Factory={version="5.8.0"}
+local Factory={version="5.8.1"}
 local function disconnect(list)
     for _,connection in ipairs(list or {}) do
         pcall(function()
@@ -10260,11 +10571,17 @@ function Factory.new(config,deps)
         return true
     end
     function C:prepareManual()
-        if self.mode=="stopped" or self.mode=="idle" then return not self.worker and not Q:status().active end
-        self.manualHold=true;self.manualReleaseAfter=now()+1
-        Q:pause("manual_job");stopCapture("manual_job",false)
+        -- A restored/returned pending lease is historical uncertainty, not a
+        -- live worker. Preserve it without letting it block independent exports.
+        if self.mode~="stopped" and self.mode~="idle" then
+            self.manualHold=true;self.manualReleaseAfter=now()+1
+            Q:pause("manual_job");stopCapture("manual_job",false)
+        end
+        if self.worker then return false,"automatic_worker_active" end
+        if self.captureStarting then return false,"automatic_capture_preparing" end
         local active=Q:status().active
-        return not self.worker and not self.captureStarting and not active
+        if active and active.state~="pending" then return false,"automatic_lease_active" end
+        return true,active and "historical_pending_preserved" or "manual_ready"
     end
     function C:start()
         if self.mode~="idle" then return false,"already_started" end
@@ -10490,7 +10807,7 @@ end)()
 local KittyAutoRuntime = (function()
 -- Roblox/Potassium adapters for the pure automatic coordinator.
 -- This factory does not start a loop or execute modules from the inspected game.
-local Factory={version="5.8.0"}
+local Factory={version="5.8.1"}
 local VISUAL={ParticleEmitter=true,Beam=true,Trail=true,PointLight=true,SpotLight=true,SurfaceLight=true,
     Fire=true,Smoke=true,Sparkles=true,Highlight=true,Atmosphere=true,Sky=true,ColorCorrectionEffect=true,
     BloomEffect=true,BlurEffect=true,DepthOfFieldEffect=true,SunRaysEffect=true}
@@ -10550,7 +10867,7 @@ function Factory.new(options,d)
     local snapshots,captures,clones,pending,outputs={},{},{},{},{}
     local liveVisuals,animators=setmetatable({}, {__mode="k"}),setmetatable({}, {__mode="k"})
     local counter,cachedBytes,cloneCount,ioOwned=0,0,0,false
-    local runtimeReport={format="KITTY-AUTO-RUNTIME",version=1,exporterVersion="5.8.0",session=session,
+    local runtimeReport={format="KITTY-AUTO-RUNTIME",version=1,exporterVersion="5.8.1",session=session,
         folder=folder,scope=scopeKey,source="observed_client_state",sourceCodeExecuted=false,
         capabilities={},limitations={"Native files and sidecars do not prove complete geometry or transferable asset permissions.",
             "Transient caches and scan/watch budgets are bounded; missing source after restore is an explicit failed item.",
@@ -10915,7 +11232,7 @@ function Factory.new(options,d)
         return source
     end
     local function nativeIntent(lease,descriptor)
-        local outcome={class="pending",code="native_call_intent",result={expectedFile=descriptor.expectedFile,runId=descriptor.runId,
+        local outcome={class="pending",code="native_call_intent",result={expectedFile=descriptor.expectedFile,nativeFile=descriptor.nativeFile,placement=descriptor.placement,runId=descriptor.runId,
             outputFolder=outputFolder(lease),nativeType=lease.kind,source=lease.payload.source},uncertain=true}
         controller.checkpointPermit=true
         local receipt=queue:complete(lease.token,outcome)
@@ -10940,7 +11257,7 @@ function Factory.new(options,d)
                 return failed(stage or "load",{error=short(problem,1000)},stage=="cancelled")
             end
             local ok,encoded=pcall(d.animationCodec.encode,clip,{id=payload.assetId or lease.id,name=payload.name,
-                source=payload.source,actor=payload.actor,origin="automatic_fresh_fetch",exporterVersion="5.8.0",
+                source=payload.source,actor=payload.actor,origin="automatic_fresh_fetch",exporterVersion="5.8.1",
                 note="Observed reference/actor is provenance, not inferred attack logic."},{recoverRigMetadata=true})
             if not borrowed then pcall(function()clip:Destroy()end) end
             if not ok then return failed("animation_encode",{error=short(encoded,1000)},true) end
@@ -10964,20 +11281,26 @@ function Factory.new(options,d)
                 derivation=clones[payload.objectId] and "bounded_owned_clone_before_removal" or "observed_live_instance",
                 runId=lease.token,isCancelled=isCancelled,onNativeAttempt=function(info)return nativeIntent(lease,info)end})
             local row=doc.models[1] or {};local native=row.native or {}
-            local result={status=doc.status,file=row.file,expectedFile=native.expectedFile,manifest=target.."/manifest_3d.json",
+            local result={status=doc.status,file=row.file,expectedFile=native.expectedFile,nativeFile=native.nativeFile,placement=native.placement,runId=native.runId,manifest=target.."/manifest_3d.json",
+                nativeCompleted=native.nativeCompleted,nativeVerification=native.nativeVerification,copyError=native.copyError,copyDetail=native.copyDetail,
                 manifestWritten=doc.manifestWritten,source=payload.source,
                 integrity=row.integrity and {storage=row.integrity.storage,coverage=row.integrity.coverage},
                 geometryVerified=false,structureVerified=false}
             if row.status=="saved" then return success(result) end
             if row.status=="pending" or row.status=="blocked" then pending[lease.key]=result;return {class="pending",code="native_save_pending",result=result} end
+            if native.nativeCompleted==true and row.status=="failed" then return failed("native_destination_copy_failed",result,true) end
+            if row.status=="cancelled" then return {class="cancelled",settled=true,code=native.nativeCompleted and "cancelled_after_native_readback" or "cancelled_before_native_save",result=result} end
             return failed(row.status or "model_error",result,row.status=="unavailable")
         elseif lease.kind=="place" then
             local doc=d.placeSnapshot.export({outputPath=target,runId=lease.token,isCancelled=isCancelled,
                 onNativeAttempt=function(info)return nativeIntent(lease,info)end})
-            local result={status=doc.status,file=doc.nativeFile,expectedFile=doc.expectedNativeFile,manifest=doc.manifestFile,
+            local result={status=doc.status,file=doc.nativeFile,expectedFile=doc.expectedNativeFile,nativeFile=doc.nativeStagingFile,placement=doc.placement,runId=doc.runId,manifest=doc.manifestFile,
+                nativeCompleted=doc.nativeCompleted,nativeVerification=doc.nativeVerification,copyError=doc.copyError,copyDetail=doc.copyDetail,
                 verification=doc.verification,sourceScope=doc.sourceScope,geometryVerified=false,structureVerified=false}
             if doc.status=="saved" then return success(result) end
             if doc.status=="pending" or doc.status=="blocked" then pending[lease.key]=result;return {class="pending",code="native_save_pending",result=result} end
+            if doc.nativeCompleted==true and doc.status=="failed" then return failed("native_destination_copy_failed",result,true) end
+            if doc.status=="cancelled" then return {class="cancelled",settled=true,code=doc.nativeCompleted and "cancelled_after_native_readback" or "cancelled_before_native_save",result=result} end
             return failed(doc.status or "place_error",result,doc.status=="unavailable")
         elseif lease.kind=="vfx" or lease.kind=="capture" then
             local doc=payload.snapshot or snapshots[payload.snapshotKey] and snapshots[payload.snapshotKey].document
@@ -11026,7 +11349,7 @@ function Factory.new(options,d)
             local adapter=d.assetResolver.new(fileDeps(),{payload})
             return classifyFile(adapter.resolve(payload,target,{enabled=o.downloadDependencies~=false,isCancelled=isCancelled,maxBytes=32*1024*1024}))
         elseif lease.kind=="inventory" or lease.kind=="evidence" then
-            local path=writeJSON(target.."/observations.json",{format="KITTY-AUTO-OBSERVATIONS",version=1,exporterVersion="5.8.0",
+            local path=writeJSON(target.."/observations.json",{format="KITTY-AUTO-OBSERVATIONS",version=1,exporterVersion="5.8.1",
                 session=session,data=payload,attackNameInferred=false})
             return success({status="saved",file=path,kind=lease.kind})
         end
@@ -11042,7 +11365,15 @@ function Factory.new(options,d)
         end
         if type(record.expectedFile)~="string" then return nil end
         if IO.pendingNative and IO.pendingNative.expectedFile~=record.expectedFile then return nil end
-        local native=IO.recheckPending({verifySeconds=0.1})
+        local native=IO.recheckPending({verifySeconds=0.1,record=record},env)
+        if native.status=="failed" and native.nativeCompleted==true then
+            d.modelBulk.releaseSettledClones()
+            return failed("native_destination_copy_failed",native,true)
+        end
+        if native.status=="cancelled" and native.nativeCompleted==true then
+            d.modelBulk.releaseSettledClones()
+            return {class="cancelled",settled=true,code="cancelled_after_native_readback",result=native}
+        end
         if native.status=="saved" and native.file~=record.expectedFile then return nil end
         if native.status=="none" and type(env.readfile)=="function" then
             local ok,a=pcall(env.readfile,record.expectedFile)
@@ -11304,7 +11635,9 @@ function Factory.new(options,d)
                 return outcome
             end
             if IO.pendingNative then
-                local result={expectedFile=IO.pendingNative.expectedFile,runId=IO.pendingNative.runId,error=short(outcome)}
+                local native=IO.pendingNative
+                local result={expectedFile=native.expectedFile,nativeFile=native.nativeFile,placement=native.placement,
+                    runId=native.runId,freshness=native.freshness,error=short(outcome)}
                 pending[lease.key]=result;return {class="pending",code="native_outcome_unknown",result=result}
             end
             return failed("auto_export_error",{error=short(outcome,1000),previousArtifact=integrityIssue})
@@ -11361,6 +11694,252 @@ return Factory
 end)()
 -- KITTY_TEST_END auto_runtime
 
+do
+-- KITTY_TEST_BEGIN workspace_browser
+-- Browses only Instances already present in this client. No code or remotes run.
+local KittyWorkspaceBrowser = (function()
+    local B = {}
+    local properties = {"Name","ClassName","Parent","Position","Size","CFrame","Anchored","CanCollide",
+        "Transparency","Color","Material","MeshId","TextureID","TextureId","ColorMap","NormalMap",
+        "MetalnessMap","RoughnessMap","AnimationId","SoundId","Asset","Volume","PlaybackSpeed","Playing",
+        "Texture","Enabled","Rate","Lifetime","Speed","Attachment0","Attachment1","Brightness","Range"}
+    function B.new(root, options)
+        local o = options or {}
+        local model = {root=root,expanded=setmetatable({}, {__mode="k"}),childHints=setmetatable({}, {__mode="k"}),selected=nil}
+        local function read(object, key)
+            local ok, value = pcall(function() return object[key] end)
+            if ok then return value end
+            return nil
+        end
+        local function text(value)
+            local ok, valueText = pcall(tostring,value)
+            return ok and valueText or "<indisponivel>"
+        end
+        local function name(object) return text(read(object,"Name") or "?") end
+        local function class(object) return text(read(object,"ClassName") or "?") end
+        local function excluded(object)
+            if o.exclude and o.exclude(object) then return true end
+            local ok, internal = pcall(function() return object:GetAttribute("KittyInternal") end)
+            return ok and internal==true
+        end
+        local function children(object)
+            local ok, list = pcall(function() return object:GetChildren() end)
+            if not ok or type(list)~="table" then return {},true,false end
+            local filtered, seen, truncated = {},{},false
+            for _,child in ipairs(list) do
+                if not seen[child] and not excluded(child) then
+                    seen[child]=true
+                    if #filtered >= (o.maxChildren or 10000) then truncated=true;break end
+                    filtered[#filtered+1]=child
+                end
+            end
+            table.sort(filtered,function(a,b)
+                local an,bn=name(a):lower(),name(b):lower()
+                if an==bn then return class(a)<class(b) end
+                return an<bn
+            end)
+            return filtered,false,truncated
+        end
+        function model:path(object)
+            local ok, full = pcall(function() return object:GetFullName() end)
+            if ok and type(full)=="string" then return full end
+            local parts,seen={},{}
+            for _=1,100 do
+                if not object or seen[object] then break end
+                seen[object]=true;table.insert(parts,1,name(object));object=read(object,"Parent")
+            end
+            return table.concat(parts,".")
+        end
+        function model:describe(object)
+            if not object then return "Selecione um objeto para consultar suas propriedades." end
+            local lines={self:path(object),"Classe: "..class(object),""}
+            for _,key in ipairs(properties) do
+                local value=read(object,key)
+                if value~=nil then
+                    local rendered=(key=="Parent" and self:path(value)) or text(value)
+                    lines[#lines+1]=key.." = "..rendered:sub(1,1800)
+                end
+            end
+            local ok, attributes=pcall(function()return object:GetAttributes()end)
+            if ok and type(attributes)=="table" then
+                local keys={};for key in pairs(attributes) do keys[#keys+1]=key end
+                table.sort(keys)
+                if #keys>0 then lines[#lines+1]="";lines[#lines+1]="Atributos:" end
+                for index,key in ipairs(keys) do
+                    if index>100 then lines[#lines+1]="... atributos adicionais omitidos";break end
+                    lines[#lines+1]=text(key).." = "..text(attributes[key]):sub(1,1800)
+                end
+            end
+            return table.concat(lines,"\n")
+        end
+        function model:setRoot(object)
+            self.root=object;self.expanded=setmetatable({}, {__mode="k"});self.childHints=setmetatable({}, {__mode="k"});self.expanded[object]=true;self.selected=nil
+        end
+        function model:toggle(object)self.expanded[object]=not self.expanded[object]end
+        function model:rows()
+            local rows,stack,seen={},{{object=self.root,depth=0}},{}
+            local report={truncated=false,unreadable=0}
+            while #stack>0 and #rows<(o.maxRows or 500) do
+                local nextRow=table.remove(stack);local object=nextRow.object
+                if not seen[object] and not excluded(object) then
+                    seen[object]=true
+                    local list,unreadable,truncated={},false,false
+                    if self.expanded[object] then
+                        list,unreadable,truncated=children(object)
+                        self.childHints[object]=#list>0
+                    end
+                    if unreadable then report.unreadable+=1 end
+                    report.truncated=report.truncated or truncated
+                    rows[#rows+1]={object=object,name=name(object),className=class(object),depth=nextRow.depth,
+                        expandable=self.childHints[object]~=false,expanded=self.expanded[object]==true}
+                    if self.expanded[object] then
+                        for index=#list,1,-1 do stack[#stack+1]={object=list[index],depth=nextRow.depth+1} end
+                    end
+                end
+            end
+            report.truncated=report.truncated or #stack>0
+            return rows,report
+        end
+        function model:search(query,cancelled,yield)
+            local needle=tostring(query or ""):lower()
+            if needle=="" then return self:rows() end
+            local rows,stack,seen={}, {self.root},{}
+            local report={searched=0,truncated=false,unreadable=0,cancelled=false}
+            while #stack>0 do
+                if cancelled and cancelled() then report.cancelled=true;break end
+                if report.searched>=(o.maxSearch or 180000) or #rows>=(o.maxResults or 500) then report.truncated=true;break end
+                local object=table.remove(stack)
+                if not seen[object] and not excluded(object) then
+                    seen[object]=true;report.searched+=1
+                    local objectName,objectClass=name(object),class(object)
+                    if objectName:lower():find(needle,1,true) or objectClass:lower():find(needle,1,true) then
+                        rows[#rows+1]={object=object,name=objectName,className=objectClass,depth=0,searchResult=true}
+                    end
+                    local list,unreadable,truncated=children(object)
+                    if unreadable then report.unreadable+=1 end
+                    report.truncated=report.truncated or truncated
+                    for index=#list,1,-1 do stack[#stack+1]=list[index] end
+                    if yield and report.searched%200==0 then yield() end
+                end
+            end
+            return rows,report
+        end
+        model:setRoot(root)
+        return model
+    end
+    return B
+end)()
+-- KITTY_TEST_END workspace_browser
+
+-- UI is created on demand; opening it never starts AUTO or a native export.
+AnimationExport.openWorkspace = (function()
+    local panel,model,tree,details,status,searchBox,render,scale
+    local generation=0
+    local function formatReport(rows,report)
+        return tostring(#rows).." objetos exibidos"..(report.searched and (" | "..report.searched.." examinados") or "")
+            ..(report.truncated and " | lista parcial: refine a busca ou recolha ramos" or "")
+            ..(report.unreadable>0 and (" | "..report.unreadable.." inacessiveis") or "")
+    end
+    local function resize()
+        if not scale then return end
+        local camera=Workspace.CurrentCamera
+        if camera then
+            local viewport=camera.ViewportSize
+            scale.Scale=math.min(1,math.max(250,viewport.X-24)/820,math.max(220,viewport.Y-36)/584)
+        end
+    end
+    local function choose(object)
+        model.selected=object
+        details.Text=model:describe(object)
+    end
+    local function refresh()
+        generation+=1;searchBox.Text=""
+        model.childHints=setmetatable({}, {__mode="k"})
+        local rows,report=model:rows();render(rows,report)
+        if model.selected then choose(model.selected) end
+    end
+    local function search()
+        generation+=1;local request=generation;local query=searchBox.Text
+        if query=="" then refresh();return end
+        status.Text="Buscando objetos por nome ou classe..."
+        task.spawn(function()
+            local ok,rows,report=pcall(function()
+                return model:search(query,function()return request~=generation or not panel.Parent or not panel.Visible end,task.wait)
+            end)
+            if request~=generation or not panel.Parent or not panel.Visible then return end
+            if ok then render(rows,report) else status.Text="Busca interrompida: "..tostring(rows):sub(1,250) end
+        end)
+    end
+    local function create()
+        panel=mk("Frame",{Name="KittyWorkspaceExplorer",Size=UDim2.fromOffset(820,584),
+            AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundColor3=TH.bg,
+            BorderSizePixel=0,Visible=false,ZIndex=370},gui)
+        panel:SetAttribute("KittyInternal",true)
+        scale=mk("UIScale",{Scale=1},panel)
+        edge(panel,TH.accent,2)
+        label(panel,"KITTY | EXPLORADOR DE OBJETOS",{Size=UDim2.fromOffset(390,28),Position=UDim2.fromOffset(16,10),TextSize=15})
+        button(panel,"WORKSPACE",{Size=UDim2.fromOffset(124,28),Position=UDim2.fromOffset(414,10),TextSize=11},function()
+            model:setRoot(Workspace);refresh();choose(Workspace)
+        end)
+        button(panel,"JOGO",{Size=UDim2.fromOffset(76,28),Position=UDim2.fromOffset(546,10),TextSize=11},function()
+            model:setRoot(game);refresh();choose(game)
+        end)
+        button(panel,"ATUALIZAR",{Size=UDim2.fromOffset(126,28),Position=UDim2.fromOffset(630,10),TextSize=11},refresh)
+        button(panel,"X",{Size=UDim2.fromOffset(32,28),Position=UDim2.fromOffset(772,10),TextColor3=TH.red},function()
+            generation+=1;panel.Visible=false
+        end)
+        searchBox=textbox(panel,{Size=UDim2.fromOffset(582,30),Position=UDim2.fromOffset(16,48),
+            Text="",PlaceholderText="Buscar nome ou classe: Roland, ParticleEmitter, Sound, MeshPart...",TextSize=11})
+        button(panel,"BUSCAR",{Size=UDim2.fromOffset(100,30),Position=UDim2.fromOffset(606,48),TextSize=11},search)
+        button(panel,"LIMPAR",{Size=UDim2.fromOffset(90,30),Position=UDim2.fromOffset(714,48),TextSize=11},refresh)
+        AddConn(searchBox.FocusLost:Connect(function(enter)if enter then search()end end))
+        label(panel,"Objetos recebidos pelo cliente | selecione para consultar; use + para expandir.",
+            {Size=UDim2.fromOffset(788,24),Position=UDim2.fromOffset(16,82),TextSize=11,TextColor3=TH.sub})
+        tree=mk("ScrollingFrame",{Name="Hierarchy",Size=UDim2.fromOffset(334,420),Position=UDim2.fromOffset(16,110),
+            BackgroundColor3=TH.card,BorderSizePixel=0,ScrollBarThickness=6,CanvasSize=UDim2.fromOffset(0,0)},panel)
+        details=textbox(panel,{Name="Properties",Size=UDim2.fromOffset(446,420),Position=UDim2.fromOffset(358,110),
+            Text="Selecione um objeto.",MultiLine=true,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,TextSize=11,TextEditable=false})
+        status=label(panel,"",{Size=UDim2.fromOffset(596,36),Position=UDim2.fromOffset(16,538),TextSize=11,TextWrapped=true,TextColor3=TH.sub})
+        button(panel,"COPIAR CAMINHO",{Size=UDim2.fromOffset(184,30),Position=UDim2.fromOffset(620,542),TextSize=11},function()
+            if not model.selected then status.Text="Selecione um objeto primeiro.";return end
+            local path=model:path(model.selected)
+            if type(setclipboard)=="function" then
+                local ok,value=pcall(setclipboard,path)
+                status.Text=(ok and value~=false) and ("Caminho copiado: "..path) or "Nao foi possivel copiar. Selecione o texto nas propriedades."
+            else status.Text="Selecione o caminho nas propriedades e use Ctrl+C." end
+        end)
+        model=KittyWorkspaceBrowser.new(Workspace,{exclude=function(object)
+            return object==gui
+        end})
+        render=function(rows,report)
+            for _,child in ipairs(tree:GetChildren()) do child:Destroy() end
+            for index,row in ipairs(rows) do
+                local left=math.min(row.depth,10)*12
+                local y=(index-1)*25
+                if row.expandable and not row.searchResult then
+                    button(tree,row.expanded and "-" or "+",{Size=UDim2.fromOffset(22,23),Position=UDim2.fromOffset(left,y),TextSize=13},function()
+                        model:toggle(row.object);local nextRows,nextReport=model:rows();render(nextRows,nextReport)
+                    end)
+                end
+                button(tree,row.name.."  ["..row.className.."]",{Size=UDim2.fromOffset(302-left,23),
+                    Position=UDim2.fromOffset(left+24,y),TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,
+                    TextTruncate=Enum.TextTruncate.AtEnd},function()choose(row.object)end)
+            end
+            tree.CanvasSize=UDim2.fromOffset(0,#rows*25)
+            status.Text=formatReport(rows,report)
+        end
+        resize()
+    end
+    return function()
+        if not AnimationExport.alive then return end
+        if not panel or not panel.Parent then create() end
+        panel.Visible=true;resize();refresh()
+        if not model.selected then choose(model.root) end
+    end
+end)()
+
+end
+
 -- Complete animation export UI. Disk batches are incremental: one JSON per clip + manifest.
 do
     local function mountAnimationExporter()
@@ -11370,12 +11949,23 @@ do
         local MAX_RETRY_BYTES = 32 * 1024 * 1024
         local FETCH_TIMEOUT = 30
         local dialog = mk("Frame", {
-            Name = "AnimationExportDialog", Size = UDim2.fromOffset(740, 650),
+            Name = "AnimationExportDialog", Size = UDim2.fromOffset(740, 690),
             AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
             BackgroundColor3 = TH.bg, BorderSizePixel = 0, Visible = false, ZIndex = 300,
         }, gui)
         edge(dialog, TH.accent, 2)
-        label(dialog, "KITTY EXPORT | V5.8.0", {
+        local exportScale=mk("UIScale",{Scale=1},dialog)
+        local function fitExportDialog()
+            local camera=Workspace.CurrentCamera
+            if camera then
+                local viewport=camera.ViewportSize
+                exportScale.Scale=math.min(1,math.max(250,viewport.X-24)/740,math.max(220,viewport.Y-36)/690)
+            end
+        end
+        fitExportDialog()
+        if Workspace.CurrentCamera then AddConn(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fitExportDialog)) end
+        AddConn(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(fitExportDialog))
+        label(dialog, "KITTY EXPORT | V5.8.1", {
             Size = UDim2.fromOffset(220,26), Position = UDim2.fromOffset(16, 10), TextSize = 15,
         })
         button(dialog, "X", { Size = UDim2.fromOffset(28, 24), Position = UDim2.new(1, -40, 0, 10), TextColor3 = TH.red }, function()
@@ -11509,9 +12099,19 @@ do
         local retryStatus = label(retryPanel, "Manifesto e bundle de animacoes, versao 1. Ate 10.000 entradas combinadas de falhas/pendentes e 32 MiB de entrada.", {
             Size = UDim2.new(1, -32, 0, 110), Position = UDim2.fromOffset(16, 450), TextSize = 11, TextWrapped = true, TextColor3 = TH.sub,
         })
-        local autoControl=button(dialog,"AUTO: PAUSAR",{Size=UDim2.fromOffset(160,32),Position=UDim2.fromOffset(16,590),TextColor3=TH.green})
+        local autoControl=button(dialog,"AUTO: INICIAR",{Size=UDim2.fromOffset(160,32),Position=UDim2.fromOffset(16,590),TextColor3=TH.green})
         local autoStop=button(dialog,"PARAR AUTO",{Size=UDim2.fromOffset(116,32),Position=UDim2.fromOffset(184,590),TextColor3=TH.red})
-        local autoState=label(dialog,"Coleta automatica: inicializando...",{Size=UDim2.fromOffset(414,48),Position=UDim2.fromOffset(310,582),TextSize=11,TextWrapped=true,TextColor3=TH.sub})
+        local autoState=label(dialog,"AUTO DESLIGADO | Clique AUTO: INICIAR para coletar.",{Size=UDim2.fromOffset(414,48),Position=UDim2.fromOffset(310,582),TextSize=11,TextWrapped=true,TextColor3=TH.sub})
+        local placeButton=button(dialog,"SALVAR PLACE",{Size=UDim2.fromOffset(160,30),Position=UDim2.fromOffset(16,640),TextColor3=TH.green})
+        button(dialog,"EXPLORAR WORKSPACE",{Size=UDim2.fromOffset(220,30),Position=UDim2.fromOffset(184,640),TextSize=11},function()
+            if E.openWorkspace then E.openWorkspace() end
+        end)
+        button(dialog,"COPIAR PASTA",{Size=UDim2.fromOffset(308,30),Position=UDim2.fromOffset(416,640),TextSize=11},function()
+            local folder=E.lastOutputFolder or Kitty.storageRoot
+            local copied=false
+            if type(setclipboard)=="function" then local ok,value=pcall(setclipboard,folder);copied=ok and value~=false end
+            E.message((copied and "Caminho copiado: " or "Pasta relativa ao workspace: ")..folder,false)
+        end)
         local lastText, lastIsManifest, lastManifestPath = nil, false, nil
         local function setStatus(message, bad)
             if not (E.alive and dialog.Parent) then return end
@@ -11520,9 +12120,7 @@ do
         end
         E.statusSink = setStatus
         local function cancelIfBusy(requested)
-            if E.auto and not E.auto:prepareManual() then
-                setStatus("AUTO esta concluindo uma operacao. Nenhum lote manual foi iniciado; tente novamente apos a confirmacao.",true);return true
-            end
+            -- Existing jobs must remain cancellable before preparing AUTO.
             if E.busy then
                 if E.job and E.job.kind == requested then
                     E.cancel("Cancelado pelo usuario no botao da categoria.")
@@ -11532,6 +12130,8 @@ do
                 end
                 return true
             end
+            local ready,gate=KittyManualGate.prepare(E,KittyIO)
+            if not ready then setStatus(gate.message,true);return true end
             if E.vfx and E.vfx:isBusy() then
                 setStatus("Ha uma captura VFX ativa. Ela precisa terminar antes de outro lote.", true)
                 return true
@@ -11548,6 +12148,7 @@ do
                 .. "   |   Ultima: " .. (last and ((last.name or "Animation") .. " [" .. last.id .. "]") or "nenhuma")
         end
         function E.open()
+            fitExportDialog()
             dialog.Visible = true
             refreshTargets()
         end
@@ -12213,7 +12814,7 @@ do
         local function updateAutoControls()
             local controller=E.auto
             if not controller then
-                autoControl.Text="AUTO: INICIAR";autoState.Text=E.autoStartError or "Coleta automatica aguardando inicializacao.";return
+                autoControl.Text="AUTO: INICIAR";autoState.Text=E.autoStartError or "AUTO DESLIGADO | Clique AUTO: INICIAR para coletar.";return
             end
             local state=controller:status();local q=state.queue or {};local counts=q.counts or {}
             autoControl.Text=state.mode=="running" and "AUTO: PAUSAR" or state.mode=="paused" and "AUTO: RETOMAR" or "AUTO: INICIAR"
@@ -12238,7 +12839,10 @@ do
                     return false,"restore_blocked"
                 end
                 local previous=E.auto:status()
-                if previous.worker or previous.queue.active then
+                local historicalStopped=freshGeneration==true and previous.mode=="stopped"
+                    and previous.queue.active and previous.queue.active.state=="pending"
+                    and not previous.worker and not previous.captureStarting
+                if previous.worker or previous.captureStarting or (previous.queue.active and not historicalStopped) then
                     setStatus("A operacao AUTO anterior ainda esta pendente; nenhum novo provedor foi iniciado.",true);return false,"previous_auto_pending"
                 end
                 if E.auto.mode=="paused" and not freshGeneration then
@@ -12292,7 +12896,7 @@ do
         autoStop.MouseButton1Click:Connect(function()
             if E.autoStarting then E.autoStartCancelled=true end
             if E.auto then E.auto:stop("user");updateAutoControls() end
-            setStatus("AUTO parado. Arquivos preservados; uma chamada em voo continua bloqueando novos provedores ate conclusao confirmada.")
+            setStatus("AUTO parado. Exportacoes manuais disponiveis quando nao ha chamada em execucao; arquivos nativos pendentes conservam seu estado.")
         end)
         -- KITTY_TEST_END auto_mount
 
@@ -12488,6 +13092,7 @@ do
 
         -- KITTY_TEST_BEGIN audio_download_job
         local function runAudioJob(job, snapshot, folder, animationPath)
+            E.lastOutputFolder=job.batchFolder or folder
             local writer
             if type(writefile)=="function" and type(makefolder)=="function" and type(isfolder)=="function" then
                 writer={makeFolder=ensureDirectory,writeFile=writeText}
@@ -12851,10 +13456,17 @@ do
         end
 
         local function runModelJob(job, folder)
+            E.lastOutputFolder=job.batchFolder or folder
             -- Each native output has its own outcome, even when the other fails.
             setStatus("3D MODEL: salvando snapshot da place visivel (.rbxl)...")
-            local snapshotOK,snapshot=pcall(KittyPlaceSnapshot.export,{
-                outputPath=folder.."/snapshot",isCancelled=function()return job.cancelled or not E.alive end})
+            local nativeBlock=KittyManualGate.refreshNative(KittyIO)
+            local snapshotOK,snapshot
+            if nativeBlock then
+                snapshotOK=true;snapshot=KittyManualGate.blockedResult("placeSnapshot",nativeBlock,job.batchFolder or folder)
+            else
+                snapshotOK,snapshot=pcall(KittyPlaceSnapshot.export,{
+                    outputPath=job.batchFolder or folder,isCancelled=function()return job.cancelled or not E.alive end})
+            end
             if not snapshotOK then snapshot={status="failed",error=tostring(snapshot),warnings={"Falha ao montar o snapshot."}} end
             job.placeSnapshot=snapshot
             local snapshotState=snapshot.status or "unavailable"
@@ -12864,8 +13476,12 @@ do
                 structureVerified=false,geometryVerified=false}
             if job.batch then KittyExportBatch.set(job.batch,"placeSnapshot",job.snapshotResult) end
             local result
+            local modelBlock=KittyManualGate.refreshNative(KittyIO)
+            job.nativeSavesBlocked=modelBlock
             if job.cancelled or not E.alive then
                 result={status="cancelled",summary={cancelled=true,warnings={"Cancelado antes dos modelos individuais."}}}
+            elseif modelBlock then
+                result=KittyManualGate.blockedResult("models3d",modelBlock,folder)
             else
                 setStatus("3D MODEL: snapshot "..tostring(snapshot.status).."; separando modelos .rbxm...")
                 local modelsOK,value=pcall(KittyModelBulk.export,{
@@ -12930,15 +13546,15 @@ do
             setStatus("ALL: "..job.batch.status..(written and " | batch_manifest.json gravado" or " | relatorio global nao confirmado"),job.batch.status~="complete")
         end
         local function beginExport(mode, selection, includeAudio, includeVFX, includeModels)
-            if E.auto and not E.auto:prepareManual() then
-                setStatus("AUTO ainda possui uma operacao em voo ou incerta. O lote manual aguarda sua conclusao.",true);return
-            end
-            if E.vfx and E.vfx:isBusy() then setStatus("Um lote/captura VFX esta ativo. Aguarde ou encerre na janela VFX.",true);return end
             if E.busy then setStatus("Um lote ja esta em andamento. Cancele ou aguarde.", true); return end
+            local ready,gate=KittyManualGate.prepare(E,KittyIO)
+            if not ready then setStatus(gate.message,true);return end
+            if E.vfx and E.vfx:isBusy() then setStatus("Um lote/captura VFX esta ativo. Aguarde ou encerre na janela VFX.",true);return end
             if E.pendingAnimationFetch then setStatus("Uma chamada anterior da API ainda esta pendente; aguarde antes de iniciar outro lote.", true); return end
             E.busy = true
             local job = {cancelled=false,reason=nil,stamp=uniqueStamp(),kind=(includeModels or includeAudio or includeVFX) and "all" or "animations",
-                audioFiles=Kitty.downloadPublicAudio==true}
+                audioFiles=Kitty.downloadPublicAudio==true,nativeSavesBlocked=gate.nativeBlock,
+                historicalAutoPending=gate.historicalAutoPending}
             if includeModels or includeAudio or includeVFX then
                 job.batchFolder=Kitty.storageRoot.."/exports/"..job.stamp
                 job.batch=KittyExportBatch.new({animations=true,models3d=includeModels==true,placeSnapshot=includeModels==true,
@@ -13002,6 +13618,7 @@ do
                     local queue, animationScan, scanIncomplete = collectQueue(mode, selection, job)
                     if not E.alive then return end
                     local destination, destinationNote = prepareDestination(job.stamp)
+                    if destination then E.lastOutputFolder=job.batchFolder or destination end
                     job.rigLinkStats={linkedAnimations=0,modelsSaved=0,modelsReused=0,
                         rigOnly=0,previewOnly=0,failures=0,withoutAssociation=0,maxModels=100}
                     local manifest = {
@@ -13278,6 +13895,7 @@ do
             E.job=job
             progressFill.Size=UDim2.fromScale(0,1)
             local target=Kitty.storageRoot.."/vfx_exports/"..job.stamp
+            E.lastOutputFolder=target
             task.spawn(function()
                 local ok,result=pcall(function()
                     assert(E.vfx,"Modulo de VFX indisponivel")
@@ -13314,6 +13932,36 @@ do
                 end
                 E.busy=false
                 if E.job==job then E.job=nil end
+            end)
+        end)
+        placeButton.MouseButton1Click:Connect(function()
+            if cancelIfBusy("place") then return end
+            E.busy=true
+            local job={kind="place",stamp=uniqueStamp(),cancelled=false};E.job=job
+            local folder=E.lastOutputFolder or (Kitty.storageRoot.."/exports/"..job.stamp)
+            E.lastOutputFolder=folder
+            setStatus("PLACE: salvando na pasta "..folder.."...")
+            task.spawn(function()
+                local nativeBlock=KittyManualGate.refreshNative(KittyIO)
+                local ok,result
+                if nativeBlock then ok=true;result=KittyManualGate.blockedResult("placeSnapshot",nativeBlock,folder)
+                else ok,result=pcall(KittyPlaceSnapshot.export,{outputPath=folder,
+                    isCancelled=function()return job.cancelled or not E.alive end}) end
+                if E.alive then
+                    if ok then
+                        local confirmed=result.status=="saved" and result.nativeFile and result.manifestFile
+                        reportBox.Text="PLACE: "..tostring(result.status).."\nPasta: "..folder
+                            .."\nArquivo: "..tostring(result.nativeFile or result.expectedNativeFile or "nao confirmado")
+                            .."\nManifesto: "..tostring(result.manifestFile or "nao confirmado")
+                            ..(result.error and ("\nMotivo: "..tostring(result.error)) or "")
+                            .."\nConteudo recebido pelo cliente; objetos privados do servidor nao estao neste snapshot."
+                        setStatus("PLACE: "..tostring(result.status).." | "..folder,not confirmed)
+                    else
+                        reportBox.Text="Falha na place: "..tostring(result)
+                        setStatus("PLACE: "..tostring(result),true)
+                    end
+                end
+                if E.job==job then E.job=nil;E.busy=false end
             end)
         end)
         capturedButton.MouseButton1Click:Connect(function() beginExport("captured") end)
@@ -13433,8 +14081,11 @@ do
             E.open(); setStatus("Configuracao importada. Arquivos de animacao devem ser abertos no plugin Studio.")
             return true
         end
-        -- KITTY_AUTO_STARTUP: default automatic capture; existing preferences remain unchanged.
-        task.defer(function()if E.alive then E.startAuto(false) end end)
+        -- KITTY_TEST_BEGIN auto_default_off
+        -- Continuous export stays off until an explicit AUTO: INICIAR click.
+        -- No AUTO runtime, queue restore, capture or export is started here.
+        if E.alive then updateAutoControls() end
+        -- KITTY_TEST_END auto_default_off
     end
     mountAnimationExporter()
 end

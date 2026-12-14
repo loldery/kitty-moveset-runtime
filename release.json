@@ -1,16 +1,35 @@
 {
   "format": "KITTY-RUNTIME-RELEASE",
-  "version": "5.8.0",
+  "version": "5.8.1",
+  "releaseDate": "2026-12-14",
   "main": {
     "file": "main.lua",
-    "bytes": 1536853,
-    "sha256": "8a9c8f0c052401e4e5224036c63e99b7b496af66f932f52343ea803519e7dd11"
+    "bytes": 1576869,
+    "sha256": "2e312f7b7ffd06b60342e8e32eee53c74bea8c9bbae05b4df87230f6eaa1d633"
   },
   "loader": {
     "file": "loader.lua",
-    "bytes": 12512,
-    "sha256": "c420fbcc52ff0e63c03a8a074749ef61056f77f82499e84418a5e702925d05d2"
+    "bytes": 12513,
+    "sha256": "0e29e3d88e5f4e95d794971a0fb8e791962bc39fda5e4dee8391d0c516022dfc"
   },
-  "mainUrl": "https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/ab9ce2e19eabe8aef358f6f477d925fd6c1aff3e/main.lua",
-  "robloxRuntimeTested": false
+  "mainUrl": "https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/df73d13dc0acb39cfec6db414c8a66d9a45777b2/main.lua",
+  "robloxRuntimeTested": false,
+  "autoStartsEnabled": false,
+  "validation": {
+    "mainCasesPassed": 245,
+    "loaderCasesPassed": 38,
+    "staticPreservationChecksPassed": 85,
+    "failedCases": 0,
+    "toolchain": "Luau 0.750",
+    "fullProgramExecuted": false,
+    "robloxRuntimeTested": false,
+    "reexecutionsCountedAgain": false
+  },
+  "changes": [
+    "manual controls no longer depend on historical stopped AUTO pending state",
+    "portable native staging with verified copy into requested output folder",
+    "preserved native descriptors, copy failure proof and cancellation outcomes",
+    "place export and last-output-folder controls",
+    "read-only Workspace hierarchy browser"
+  ]
 }

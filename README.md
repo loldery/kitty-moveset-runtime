@@ -1,6 +1,6 @@
-# Kitty Moveset 5.8.0
+# Kitty Moveset 5.8.1
 
-Coleta contínua de animações, modelos, VFX, SFX e referências de assets disponíveis ao cliente. O runtime inclui seus módulos. Este repositório contém `main.lua`, `loader.lua`, `release.json`, `SHA256SUMS.txt` e este README.
+Exportação de animações, modelos, VFX, SFX e referências disponíveis ao cliente. A coleta automática é opcional e **começa desligada**. Este repositório distribui o runtime completo, o loader e os hashes da release.
 
 ## Executar no Potassium
 
@@ -8,41 +8,66 @@ Coleta contínua de animações, modelos, VFX, SFX e referências de assets disp
 loadstring(httpget("https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/main/loader.lua"))()
 ```
 
-A URL sem autenticação exige que este repositório esteja público. O comando usa a função [httpget documentada pelo Potassium](https://docs.potassium.pro/api-reference/Miscellaneous%20Library/httpget).
+Ao atualizar uma sessão que estava presa em uma gravação nativa, entre em uma nova sessão do Roblox antes de executar. Descarregar a interface antiga não demonstra que uma chamada externa anterior terminou.
 
-O loader confere o SHA-256 de um main fixado a um commit. A versão e os hashes estão em [release.json](release.json) e [SHA256SUMS.txt](SHA256SUMS.txt). Arquivos locais elegíveis e cache são alternativas quando a origem anterior não passa pelas verificações. Se o main já começou a executar e falhou, o loader encerra; não inicia outra cópia nessa chamada.
+O loader verifica o SHA-256 de `main.lua` fixado a um commit. Os dados exatos estão em [release.json](release.json) e [SHA256SUMS.txt](SHA256SUMS.txt). O cache também é verificado. Uma falha depois de iniciar o main encerra aquela tentativa, sem executar outra cópia como fallback.
 
-## Coletar
+## Exportação manual
 
-1. Execute uma vez e abra `EXPORT` para acompanhar o estado.
-2. Deixe a coleta automática acompanhar a sessão. Use as classes, armas e ações que pretende registrar.
-3. Use `AUTO: PAUSAR` / `AUTO: RETOMAR` para pausar e retomar, ou `PARAR AUTO` para encerrar a geração. O atalho de visibilidade da interface continua sendo Alt direito.
-4. Conserve a pasta inteira de saída, incluindo manifestos, arquivos auxiliares e partes de animações grandes.
+1. Abra **EXPORT**. A interface começa em **AUTO: INICIAR**, com o coletor desligado. Alt direito continua sendo o atalho de visibilidade da interface.
+2. Escolha **AV: CLIENTE** para as raízes elegíveis recebidas pelo cliente ou **AV: PERSONAGEM** para o personagem.
+3. Use as categorias **ANIMAÇÃO**, **VFX**, **SFX**, **3D MODEL** ou **ALL**.
+4. Para tentar salvar os arquivos de áudio, selecione **SFX: ARQUIVOS**. **SFX: METADADOS** preserva configurações e IDs; esse modo não promete baixar OGGs.
+5. **SALVAR PLACE** exporta um snapshot para a última pasta de saída usada pelo painel. Se ainda não houver pasta, cria um lote em `exports/`.
+6. **COPIAR PASTA** copia o caminho relativo ao workspace do executor.
 
-`AV: CLIENTE` usa as raízes elegíveis replicadas ao cliente. `AV: PERSONAGEM` restringe a coleta ao personagem. O inventário suplementar usa `getnilinstances` e `getloadedmodules` quando disponíveis no perfil de cliente; não executa os módulos encontrados.
+No **ALL**, a place fica na raiz do lote, junto da organização das categorias. Na exportação isolada **3D MODEL**, fica na pasta daquele lote de modelos. O nome final é portátil, preserva um prefixo legível e recebe um sufixo único.
 
-O AUTO tenta mídia e dados auxiliares disponíveis por padrão. As escolhas SFX/PCD dos botões manuais são independentes. Para mudar o perfil AV, pare AUTO, escolha o escopo e use `AUTO: INICIAR`. Um estado pausado ou parado restaurado não é apresentado como coleta em execução.
+Uma pendência histórica do AUTO parado não bloqueia todas as categorias manuais. Uma chamada realmente em execução continua protegida. Se uma gravação nativa atual retornou sem confirmação dos bytes, novos saves nativos permanecem bloqueados; ALL pode continuar animações, VFX e SFX e informa as etapas bloqueadas. Uma ação nativa manual pode reexaminar a saída tardia, mesmo com AUTO desligado.
 
-PAUSAR impede novos despachos e novas janelas VFX; observadores ainda podem acumular descobertas nos limites de buffer. PARAR encerra os observadores e a geração. Uma chamada externa já iniciada pode continuar pendente em ambos os casos, até haver confirmação de seu término.
+## Explorar os objetos do jogo
 
-Os arquivos são relativos ao workspace do Potassium:
+**EXPLORAR WORKSPACE** abre um explorador próprio, sem depender do AUTO:
+
+- Árvore de objetos com expansão e recolhimento.
+- Busca literal por nome ou classe.
+- Propriedades selecionadas, atributos e cópia do caminho.
+- Alternância entre Workspace e a árvore disponível de `game`.
+
+O explorador é de consulta. Ele não executa scripts encontrados, não edita objetos e não transforma objetos exclusivos do servidor em objetos disponíveis no cliente. A listagem e a busca têm limites explícitos para controlar o custo de árvores grandes.
+
+## Coleta automática opcional
+
+Clique **AUTO: INICIAR** quando quiser acompanhar uma sessão. Use as classes, armas e ações que pretende observar. **AUTO: PAUSAR** impede novos despachos; observações já habilitadas podem permanecer nos buffers limitados. **PARAR AUTO** encerra os observadores e a geração. Uma chamada externa já iniciada pode continuar pendente até a confirmação do término.
+
+O AUTO tenta mídia e dados auxiliares elegíveis. As escolhas SFX/PCD dos botões manuais são independentes. Para mudar o perfil AV, pare o AUTO, escolha o escopo e inicie explicitamente. Um estado restaurado parado não é apresentado como coleta em execução; uma nova geração preserva o journal anterior.
+
+## Onde ficam os arquivos
+
+Os caminhos são relativos à pasta workspace configurada pelo Potassium:
 
 ```text
+Kitty/games/u_<universeId>/p_<placeId>/exports/<lote>/
+Kitty/games/u_<universeId>/p_<placeId>/model_exports/<lote>/
+Kitty/games/u_<universeId>/p_<placeId>/audio_exports/<lote>/
+Kitty/games/u_<universeId>/p_<placeId>/vfx_exports/<lote>/
 Kitty/games/u_<universeId>/p_<placeId>/automatic/<perfil>/
 ```
 
-As saídas ficam em `sessions/<sessao>/<categoria>/<tarefa>/`. `current_state.json` indica a pasta ativa de checkpoints: inicialmente `state/`, ou `state_generations/<sessao>/` após reiniciar uma geração. Essa pasta contém `queue_a.json`, `queue_b.json` e `auto_manifest.json`. Sessões sem IDs de experiência usam a raiz `Kitty/local_sessions/<token>/`.
+No AUTO, as saídas ficam em `sessions/<sessao>/<categoria>/<tarefa>/`. `current_state.json` aponta para `state/` ou `state_generations/<sessao>/`, com os checkpoints A/B. Sessões sem IDs usam `Kitty/local_sessions/<token>/`.
 
-## Arquivos locais
+O provider nativo recebe um nome curto na raiz do workspace; depois, o helper confirma o arquivo e copia seus bytes para a pasta final, com nova leitura. A origem temporária é preservada. Uma falha de cópia informa o caminho temporário e não é apresentada como sucesso no destino. Arquivos com conteúdo diferente não são sobrescritos.
 
-Se precisar executar uma cópia local, salve `main.lua` como `Kitty/Kitty_Moveset_v5_8_0.lua` no workspace do Potassium e execute o loader. Também é possível executar o main diretamente. Modificar o main invalida o pin SHA-256 do loader.
+Conserve manifestos, sidecars e partes de animações grandes junto dos arquivos principais. O preparador Python do projeto completo pode reconstruir `.chunks.json` e suas partes `.bin`; ele não é necessário para iniciar o runtime.
 
-O preparador Python opcional de animações em partes acompanha o pacote completo de ferramentas. Ele roda no computador, fora do Potassium, e não é necessário para iniciar o runtime. Mantenha `.chunks.json` e todas as partes `.bin` juntos até a reconstrução.
+## Cópia local
 
-## Alcance da validação
+Salve `main.lua` como `Kitty/Kitty_Moveset_v5_8_1.lua` no workspace do Potassium e execute o loader, ou execute o main diretamente. Uma alteração no main invalida o pin SHA-256 distribuído.
 
-O programa foi compilado com Luau oficial e as funções relevantes foram testadas isoladamente, com APIs, arquivos e Instances simulados quando necessário. A inicialização completa, a reprodução das animações, a fidelidade visual/sonora e o comportamento das APIs precisam ser confirmados em Roblox/Studio/Potassium. O campo `robloxRuntimeTested` do manifest permanece `false` enquanto essa execução não tiver ocorrido.
+## Validação e limites
 
-Conteúdo restrito ao servidor não é transmitido ao cliente; streaming pode carregar e remover objetos durante a sessão. Portanto, executar o coletor não prova que todos os arquivos de uma experiência foram obtidos. Consulte a documentação do Roblox sobre [replicação](https://create.roblox.com/docs/scripting/security/access-control) e [streaming](https://create.roblox.com/docs/workspace/streaming).
+A release foi compilada com Luau oficial. Foram aprovados **245 casos do main**, **38 casos do loader** e **85 verificações estáticas de preservação**. Os casos executam funções reais extraídas com serviços, arquivos e Instances simulados quando necessário; reexecuções de candidatos não entram novamente nessa contagem.
 
-Um arquivo nativo gravado não comprova geometria visual completa. Imagens têm validação de container; arquivos de mesh e PCD permanecem dados opacos até inspeção adequada. Vínculos temporais entre animação, VFX e SFX não reconstroem automaticamente dano, hitboxes, cooldowns ou a lógica original de combate. O relatório conserva falhas, pendências e limites observados.
+**Não houve execução completa no Roblox, Studio ou Potassium nesta validação.** `robloxRuntimeTested` permanece `false`. A interface renderizada, a API nativa do executor e a reprodução dos recursos precisam de confirmação nesse ambiente.
+
+O runtime registra o que consegue observar e obter. Conteúdo não recebido, objetos removidos pelo streaming e assets indisponíveis podem faltar. Um ID de asset não é um download; um envelope de arquivo válido não prova geometria visual completa. Vínculos temporais não reconstroem automaticamente hitboxes, dano, cooldowns ou a lógica original de um moveset. Falhas, pendências e limites permanecem nos relatórios.

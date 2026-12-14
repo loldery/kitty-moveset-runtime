@@ -1,19 +1,19 @@
--- Kitty Loader 5.8.0 | remoto primeiro com SHA256 fixado; arquivos locais e cache como alternativas.
+-- Kitty Loader 5.8.1 | remoto primeiro com SHA256 fixado; arquivos locais e cache como alternativas.
 -- Use "local_first", "remote_first" ou "local_only". Cache sempre vem por ultimo.
 local PRIORITY_MODE = "remote_first"
-local REMOTE_URL = "https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/ab9ce2e19eabe8aef358f6f477d925fd6c1aff3e/main.lua"
--- SHA256 do main 5.8.0 que acompanha este loader; atualize o pin se editar o main.
-local EXPECTED_SHA256 = "8a9c8f0c052401e4e5224036c63e99b7b496af66f932f52343ea803519e7dd11"
+local REMOTE_URL = "https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/df73d13dc0acb39cfec6db414c8a66d9a45777b2/main.lua"
+-- SHA256 do main 5.8.1 que acompanha este loader; atualize o pin se editar o main.
+local EXPECTED_SHA256 = "2e312f7b7ffd06b60342e8e32eee53c74bea8c9bbae05b4df87230f6eaa1d633"
 local LOCAL_FILES = {
-    "Kitty/Kitty_Moveset_v5_8_0.lua",
-    "Kitty_Moveset_v5_8_0.lua",
+    "Kitty/Kitty_Moveset_v5_8_1.lua",
+    "Kitty_Moveset_v5_8_1.lua",
 }
-local CACHE_FILE = "Kitty/Kitty_Moveset_v5_8_0.cache.lua"
+local CACHE_FILE = "Kitty/Kitty_Moveset_v5_8_1.cache.lua"
 
 -- KITTY_TEST_BEGIN loader_core
 -- O nucleo recebe APIs como dependencias para testes isolados, sem executar o moveset.
 local function KittyLoaderRun(config, deps)
-    local report = {version="5.8.0", priority=config.priority, attempts={}, executed=false,
+    local report = {version="5.8.1", priority=config.priority, attempts={}, executed=false,
         hashProvider={status="unavailable"}, cache={status="not_attempted"}}
     local function note(message)
         if type(deps.log)=="function" then pcall(deps.log, "[Kitty Loader] "..message) end
@@ -61,7 +61,7 @@ local function KittyLoaderRun(config, deps)
     end
     local minBytes=config.minBytes or 50000
     local maxBytes=config.maxBytes or 10*1024*1024
-    local header="-- Kitty Moveset Studio v5.8.0"
+    local header="-- Kitty Moveset Studio v5.8.1"
     local expected=type(config.expectedSha256)=="string" and config.expectedSha256:lower() or ""
     local pinConfigured=#expected==64 and expected:match("^%x+$")~=nil
     report.pinConfigured=pinConfigured
@@ -143,7 +143,7 @@ local function KittyLoaderRun(config, deps)
             row.integrity="unverified_local_no_hash"
         end
         -- Cada candidato e compilado individualmente. Um erro de compilacao permite o proximo.
-        local ok,fn,compileError=pcall(deps.compile,body,"=Kitty_v5_8_0_"..candidate.kind)
+        local ok,fn,compileError=pcall(deps.compile,body,"=Kitty_v5_8_1_"..candidate.kind)
         if not ok or type(fn)~="function" then
             row.compileError=textError(ok and compileError or fn)
             return nil,"compile_failed"
@@ -206,7 +206,7 @@ local function KittyLoaderRun(config, deps)
             return {ok=true,status="executed",values=returned,report=report}
         end
     end
-    return fail("no_usable_source","Nenhuma fonte 5.8.0 passou leitura, identidade e compilacao; veja os diagnosticos acima.")
+    return fail("no_usable_source","Nenhuma fonte 5.8.1 passou leitura, identidade e compilacao; veja os diagnosticos acima.")
 end
 -- KITTY_TEST_END loader_core
 
@@ -220,3 +220,4 @@ local result=KittyLoaderRun({priority=PRIORITY_MODE,remoteUrl=REMOTE_URL,expecte
     writefile=writefile,isfolder=isfolder,makefolder=makefolder,log=type(warn)=="function" and warn or print})
 if not result.ok then error("[Kitty] "..result.message,0) end
 return table.unpack(result.values,1,result.values.n)
+

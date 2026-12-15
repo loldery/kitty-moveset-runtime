@@ -1,0 +1,448 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+  <External>null</External>
+  <External>nil</External>
+  <Item class="Script" referent="RBX55EA33561D6F4D119A93CFA8B70E4DCC">
+    <Properties>
+      <string name="Name">KittyWorkspace</string>
+      <bool name="Disabled">false</bool>
+      <ProtectedString name="Source"><![CDATA[-- Kitty Workspace • plugin local para o modo de edição do Roblox Studio.
+-- Adaptação do explorador da versão 5.8.1. Não altera objetos da place.
+if not plugin then return end
+local RunService = game:GetService("RunService")
+if not RunService:IsStudio() or not RunService:IsEdit() then return end
+local Selection = game:GetService("Selection")
+local root = game:GetService("Workspace")
+
+local toolbar = plugin:CreateToolbar("Kitty")
+local toggle = toolbar:CreateButton("KittyWorkspace", "Mostrar o explorador do Workspace", "", "Workspace")
+toggle.ClickableWhenViewportHidden = true
+local info = DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, true, false, 350, 680, 265, 350)
+local dock = plugin:CreateDockWidgetPluginGuiAsync("KittyWorkspaceStudioV1", info)
+dock.Title = "Kitty  ·  Workspace"
+dock.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local rgb, px, size = Color3.fromRGB, UDim2.fromOffset, UDim2.new
+local bg, bar, field = rgb(35,38,44), rgb(43,47,54), rgb(27,30,35)
+local fg, dim, blue = rgb(232,235,241), rgb(168,178,193), rgb(41,95,168)
+local cyan, yellow, green = rgb(133,199,255), rgb(239,194,108), rgb(135,219,174)
+local rowHeight = 23
+
+local function make(kind, parent, name, pos, bounds, color, text)
+    local ui = Instance.new(kind)
+    ui.Name = name
+    ui.Position = pos
+    ui.Size = bounds
+    ui.BorderSizePixel = 0
+    ui.BackgroundColor3 = color or bg
+    ui.BackgroundTransparency = color and 0 or 1
+    if text ~= nil then
+        ui.Text = text
+        ui.TextSize = 13
+        ui.Font = Enum.Font.SourceSans
+        ui.TextColor3 = fg
+        ui.TextXAlignment = Enum.TextXAlignment.Left
+        if kind == "TextBox" then
+            ui.ClearTextOnFocus = false
+            ui.TextEditable = false
+        else
+            ui.TextTruncate = Enum.TextTruncate.AtEnd
+        end
+        if kind == "TextButton" then
+            ui.TextXAlignment = Enum.TextXAlignment.Center
+        end
+    end
+    if kind == "ScrollingFrame" then
+        ui.ScrollBarThickness = 6
+        ui.ScrollBarImageColor3 = dim
+        ui.ScrollingDirection = Enum.ScrollingDirection.Y
+        ui.CanvasSize = px(0, 0)
+    end
+    ui.Parent = parent
+    return ui
+end
+local pane = make("Frame", dock, "Painel", px(0,0), size(1,0,1,0), bg)
+local header = make("Frame", pane, "Explorador", px(0,0), size(1,0,0,34), bar)
+local title = make("TextLabel", header, "Titulo", px(10,0), size(1,-150,1,0), nil, "Explorador")
+title.Font = Enum.Font.SourceSansBold
+title.TextSize = 15
+local collapse = make("TextButton", header, "Recolher", size(1,-142,0,5), px(64,24), bg, "Recolher")
+local refresh = make("TextButton", header, "Atualizar", size(1,-73,0,5), px(66,24), bg, "Atualizar")
+local box = make("Frame", pane, "Busca", px(7,40), size(1,-14,0,27), field)
+local query = make("TextBox", box, "Filtro", px(8,0), size(1,-38,1,0), nil, "")
+query.TextEditable = true
+query.PlaceholderText = "Filtrar por nome ou classe"
+query.PlaceholderColor3 = dim
+local clear = make("TextButton", box, "Limpar", size(1,-28,0,0), px(28,27), nil, "×")
+clear.TextSize = 20
+local tree = make("ScrollingFrame", pane, "Hierarquia", px(0,73), size(1,0,0.59,-73), bg)
+local foot = make("TextLabel", pane, "Situacao", size(0,9,0.59,0), size(1,-17,0,22), nil, "")
+foot.TextColor3 = dim
+local detailsBar = make("Frame", pane, "Detalhes", size(0,0,0.59,22), size(1,0,0,29), bar)
+local properties = make("TextLabel", detailsBar, "Classe", px(9,0), size(1,-102,1,0), nil, "Propriedades")
+properties.Font = Enum.Font.SourceSansBold
+properties.TextSize = 14
+local selectPath = make("TextButton", detailsBar, "Caminho", size(1,-95,0,3), px(88,23), bg, "Marcar caminho")
+local pathBox = make("TextBox", pane, "Caminho", size(0,7,0.59,55), size(1,-14,0,24), field, "")
+local props = make("ScrollingFrame", pane, "Propriedades", size(0,0,0.59,84), size(1,0,0.41,-84), bg)
+
+local alive = true
+local function active()
+    return alive and dock.Enabled and RunService:IsEdit()
+end
+local function belongs(item)
+    return item and (item == root or item:IsDescendantOf(root))
+end
+local function weakKeys()
+    return setmetatable({}, {__mode="k"})
+end
+local expanded = weakKeys()
+expanded[root] = true
+local selected, selectionWatch, attributeWatch, generation = nil, nil, nil, 0
+local function unwatch()
+    if selectionWatch then selectionWatch:Disconnect() selectionWatch = nil end
+    if attributeWatch then attributeWatch:Disconnect() attributeWatch = nil end
+end
+local result, pool, propPool = {}, {}, {}
+local rebuild, paint, selectObject
+local propKeys = {
+    "Name", "ClassName", "Parent", "Position", "Size", "CFrame", "Anchored", "CanCollide",
+    "Transparency", "Color", "Material", "MeshId", "TextureID", "TextureId", "ColorMap",
+    "NormalMap", "MetalnessMap", "RoughnessMap", "AnimationId", "SoundId", "Asset", "Volume",
+    "PlaybackSpeed", "Playing", "Texture", "Enabled", "Rate", "Lifetime", "Speed", "Attachment0",
+    "Attachment1", "Brightness", "Range", "FieldOfView", "CameraType", "Time", "Value"
+}
+local function display(v)
+    local s = tostring(v):gsub("[\r\n\t]", " ")
+    if #s <= 1600 then return s end
+    local ok, i = pcall(utf8.offset, s, 0, 1597)
+    return s:sub(1, ok and i and (i-1) or 1596) .. "…"
+end
+local function path(item)
+    local ok, value = pcall(function() return item:GetFullName() end)
+    return ok and value or item.Name
+end
+
+-- As linhas são recicladas. Mesmo em árvores grandes só há uma tela de botões.
+local function details(item)
+    local count = 0
+    local function entry(key, val)
+        count = count+1
+        local slot = propPool[count]
+        if not slot then
+            local line = make("Frame", props, "Linha", px(0,(count-1)*23), size(1,-7,0,22), count%2==1 and bar or bg)
+            local label = make("TextLabel", line, "Chave", px(9,0), size(0.4,-12,1,0), nil, "")
+            label.TextColor3 = dim
+            local value = make("TextBox", line, "Valor", size(0.4,0,0,0), size(0.6,-3,1,0), nil, "")
+            slot = {line=line, key=label, value=value}
+            propPool[count] = slot
+        end
+        slot.line.Visible = true
+        slot.key.Text = key
+        slot.value.Text = display(val)
+    end
+    properties.Text = item and ("Propriedades  ·  " .. item.ClassName) or "Propriedades"
+    pathBox.Text = item and path(item) or "Selecione um objeto"
+    selectPath.Visible = item ~= nil
+    if item then
+        for _, key in ipairs(propKeys) do
+            local ok, val = pcall(function() return item[key] end)
+            -- Um filho homônimo pode ser devolvido quando a propriedade inexiste.
+            if ok and val ~= nil and not (typeof(val) == "Instance" and val.Parent == item and val.Name == key) then
+                if key == "Parent" then val = path(val) end
+                entry(key, val)
+            end
+        end
+        local ok, attrs = pcall(function() return item:GetAttributes() end)
+        if ok then
+            local keys = {}
+            for key in pairs(attrs) do keys[#keys+1] = key end
+            table.sort(keys)
+            for i,key in ipairs(keys) do
+                if i > 100 then entry("Atributos", "Mais de 100 atributos") break end
+                entry("@" .. key, attrs[key])
+            end
+        end
+    end
+    for i=count+1,#propPool do propPool[i].line.Visible = false end
+    props.CanvasSize = px(0,count*23)
+end
+
+local badges = {
+    Workspace={"W",cyan}, Folder={"F",yellow}, Model={"M",cyan}, MeshPart={"MP",cyan},
+    Part={"P",cyan}, Camera={"C",yellow}, Sound={"S",green}, Animation={"A",yellow},
+    ParticleEmitter={"FX",green}, Beam={"FX",green}, Trail={"FX",green},
+    Attachment={"AT",yellow}, Script={"S",dim}, LocalScript={"LS",dim}, ModuleScript={"MS",dim}
+}
+local function rowSlot()
+    local line = make("Frame", tree, "Objeto", px(0,0), size(1,-7,0,rowHeight), bg)
+    local arrow = make("TextButton", line, "Expandir", px(0,0), px(20,rowHeight), nil, "")
+    arrow.TextColor3 = dim
+    local badge = make("TextLabel", line, "Tipo", px(20,0), px(22,rowHeight), nil, "")
+    badge.TextXAlignment = Enum.TextXAlignment.Center
+    badge.TextSize = 11
+    badge.Font = Enum.Font.SourceSansBold
+    local name = make("TextButton", line, "Nome", px(43,0), size(1,-43,1,0), nil, "")
+    name.TextSize = 14
+    name.TextXAlignment = Enum.TextXAlignment.Left
+    local slot = {line=line, arrow=arrow, badge=badge, name=name}
+    arrow.Activated:Connect(function()
+        local row = slot.row
+        if not active() or not row or not belongs(row.item) then return end
+        expanded[row.item] = not expanded[row.item]
+        rebuild(0, false)
+    end)
+    name.Activated:Connect(function()
+        local row = slot.row
+        if not active() or not row or not belongs(row.item) then return end
+        selectObject(row.item, false)
+        local ok = pcall(function() Selection:Set({row.item}) end)
+        if not ok then foot.Text = "Seleção disponível apenas neste painel" end
+    end)
+    return slot
+end
+
+paint = function()
+    if not active() then return end
+    local first = math.floor(tree.CanvasPosition.Y/rowHeight)+1
+    first = math.max(1, first)
+    local limit = math.min(#result, first+math.ceil(tree.AbsoluteSize.Y/rowHeight)+1)
+    local count = 0
+    for i=first,limit do
+        local row = result[i]
+        count = count+1
+        local slot = pool[count] or rowSlot()
+        pool[count] = slot
+        slot.row = row
+        local x = math.min(row.depth*14,math.max(0, tree.AbsoluteSize.X-150))
+        slot.line.Position = px(0,(i-1)*rowHeight)
+        slot.line.Visible = true
+        slot.line.BackgroundColor3 = row.item == selected and blue or bg
+        if row.branch == nil then
+            local ok, child = pcall(function() return row.item:FindFirstChildWhichIsA("Instance") end)
+            row.branch = ok and child ~= nil
+        end
+        slot.arrow.Visible = row.branch
+        slot.arrow.Position = px(x,0)
+        slot.arrow.Text = expanded[row.item] and "▼" or "▶"
+        local badge = badges[row.item.ClassName]
+        slot.badge.Position = px(x+20,0)
+        slot.badge.Text = badge and badge[1] or "•"
+        slot.badge.TextColor3 = badge and badge[2] or dim
+        slot.name.Position = px(x+45,0)
+        slot.name.Size = size(1,-x-46,1,0)
+        slot.name.Text = row.item.Name .. (row.match and ("   ·   " .. row.item.ClassName) or "")
+    end
+    for i=count+1,#pool do
+        pool[i].line.Visible = false
+        pool[i].row = nil
+    end
+end
+
+-- Busca cooperativa em profundidade. A consulta ou painel mais recente vence.
+local function walk(ticket, needle)
+    local searching = #needle > 0
+    local rows, stack, seen = {}, {{item=root, depth=0}}, {}
+    local visited, failed, selectedIndex = 0, 0, nil
+    local slice = os.clock()
+    local function pause()
+        if os.clock()-slice < 0.005 then return false end
+        foot.Text = "Lendo " .. visited .. " objetos…"
+        task.wait()
+        slice = os.clock()
+        return ticket ~= generation or not active()
+    end
+    while #stack > 0 do
+        if visited%64 == 0 and pause() then return nil end
+        local frame = table.remove(stack)
+        local item = frame.item
+        if not seen[item] then
+            seen[item] = true
+            visited = visited+1
+            if not searching or item.Name:lower():find(needle,1,true) or item.ClassName:lower():find(needle,1,true) then
+                if searching then frame.match = true frame.depth = 0 frame.branch = false end
+                rows[#rows+1] = frame
+                if item == selected then selectedIndex = #rows end
+            end
+            if searching or expanded[item] then
+                local ok, list = pcall(function() return item:GetChildren() end)
+                if ok then
+                    if not searching then frame.branch = #list > 0 end
+                    -- Em ramos gigantes, mantém a ordem do Studio para evitar uma classificação longa.
+                    if not searching and #list <= 2000 then
+                        local names = {}
+                        for _,child in ipairs(list) do names[child] = child.Name:lower() end
+                        table.sort(list, function(a,b)
+                            if names[a] == names[b] then return a.ClassName < b.ClassName end
+                            return names[a] < names[b]
+                        end)
+                    end
+                    for i=#list,1,-1 do
+                        stack[#stack+1] = {item=list[i], depth=frame.depth+1}
+                        if i%256 == 0 and pause() then return nil end
+                    end
+                else
+                    failed = failed+1
+                end
+            end
+        end
+    end
+    return rows, failed, selectedIndex
+end
+
+rebuild = function(delay, reset, reveal)
+    generation = generation+1
+    if not active() then return end
+    local ticket = generation
+    local needle = query.Text:match("^%s*(.-)%s*$"):lower()
+    clear.Visible = query.Text ~= ""
+    task.delay(delay, function()
+        if ticket ~= generation or not active() then return end
+        local ok, rows, failed, index = pcall(walk, ticket, needle)
+        if ticket ~= generation or not active() then return end
+        if not ok or not rows then
+            foot.Text = "Leitura interrompida. Clique em Atualizar."
+            return
+        end
+        result = rows
+        local y = reset and 0 or tree.CanvasPosition.Y
+        if reveal and index then
+            local top = (index-1)*rowHeight
+            if top < y or top + rowHeight > y + tree.AbsoluteSize.Y then y = top-rowHeight*2 end
+        end
+        tree.CanvasSize = px(0,#rows*rowHeight)
+        tree.CanvasPosition = Vector2.new(0,math.max(0, math.min(y,#rows*rowHeight-tree.AbsoluteSize.Y)))
+        foot.Text = #rows .. (needle ~= "" and " resultados" or " objetos na árvore")
+        if failed > 0 then foot.Text = foot.Text .. "  ·  " .. failed .. " inacessíveis" end
+        paint()
+    end)
+end
+
+local function revealParents(item)
+    if not belongs(item) or item == root then return end
+    local parent = item.Parent
+    while parent do
+        expanded[parent] = true
+        if parent == root then break end
+        parent = parent.Parent
+    end
+end
+selectObject = function(item, reveal)
+    if not belongs(item) then item = nil end
+    if selected ~= item then
+        unwatch()
+        selected = item
+        props.CanvasPosition = Vector2.new(0,0)
+        if item then
+            local pending, renamed = false, false
+            local function update(key)
+                if not active() or selected ~= item then return end
+                if key == "Name" or key == "Parent" then renamed = true end
+                if pending then return end
+                pending = true
+                task.delay(0.12, function()
+                    pending = false
+                    if not active() or selected ~= item then return end
+                    if not belongs(item) then selectObject(nil,false) return end
+                    details(item)
+                    if renamed then
+                        renamed = false
+                        rebuild(0,false)
+                    else
+                        paint()
+                    end
+                end)
+            end
+            selectionWatch = item.Changed:Connect(update)
+            attributeWatch = item.AttributeChanged:Connect(update)
+        end
+    end
+    details(item)
+    if reveal and item and query.Text == "" then
+        revealParents(item)
+        rebuild(0,false,true)
+    else
+        paint()
+    end
+end
+local function studioSelection()
+    if not active() then return end
+    local item = Selection:Get()[1]
+    if item ~= selected then selectObject(item,true) end
+end
+local function resetView()
+    if not active() then return end
+    if not belongs(selected) then selectObject(nil,false) else details(selected) end
+    rebuild(0,false)
+end
+local function visibility()
+    generation = generation+1
+    toggle:SetActive(active())
+    if active() then
+        local first = Selection:Get()[1]
+        selectObject(belongs(first) and first or root, false)
+        if query.Text == "" then revealParents(selected) end
+        rebuild(0,false,true)
+    else
+        unwatch()
+        selected = nil
+        result = {}
+        for _,slot in ipairs(pool) do slot.row = nil slot.line.Visible = false end
+    end
+end
+
+local links = {}
+local function listen(signal, fn)
+    links[#links+1] = signal:Connect(fn)
+end
+listen(query:GetPropertyChangedSignal("Text"), function()
+    if not active() then return end
+    local empty = query.Text == ""
+    if empty then revealParents(selected) end
+    rebuild(empty and 0 or 0.2,true,empty)
+end)
+listen(clear.Activated, function() query.Text = "" end)
+listen(collapse.Activated, function()
+    if not active() then return end
+    query.Text = ""
+    expanded = weakKeys()
+    expanded[root] = true
+    rebuild(0,true)
+end)
+listen(refresh.Activated, resetView)
+listen(selectPath.Activated, function()
+    if not active() or not selected then return end
+    pathBox:CaptureFocus()
+    pathBox.CursorPosition = #pathBox.Text+1
+    pathBox.SelectionStart = 1
+    foot.Text = "Use Ctrl+C para copiar o caminho"
+end)
+listen(tree:GetPropertyChangedSignal("CanvasPosition"), paint)
+listen(tree:GetPropertyChangedSignal("AbsoluteSize"), paint)
+listen(Selection.SelectionChanged, studioSelection)
+local refreshPending = false
+local function hierarchyChanged()
+    if not active() or refreshPending then return end
+    refreshPending = true
+    task.delay(0.35, function()
+        refreshPending = false
+        resetView()
+    end)
+end
+listen(root.DescendantAdded, hierarchyChanged)
+listen(root.DescendantRemoving, hierarchyChanged)
+listen(toggle.Click, function()
+    if alive and RunService:IsEdit() then dock.Enabled = not dock.Enabled end
+end)
+listen(dock:GetPropertyChangedSignal("Enabled"), visibility)
+listen(plugin.Unloading, function()
+    alive = false
+    generation = generation+1
+    unwatch()
+    for _,connection in ipairs(links) do connection:Disconnect() end
+    dock:Destroy()
+end)
+visibility()
+]]></ProtectedString>
+    </Properties>
+  </Item>
+</roblox>

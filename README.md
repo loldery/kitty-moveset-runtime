@@ -2,6 +2,12 @@
 
 Exportação de animações, modelos, VFX, SFX e referências disponíveis ao cliente. A coleta automática é opcional e **começa desligada**. Este repositório distribui o runtime completo, o loader e os hashes da release.
 
+## Kitty Local e Workspace para o Studio
+
+[Baixar o pacote completo para Windows](https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/main/local-studio/Kitty_Local_Studio.zip) · [Baixar só o plugin](https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/main/local-studio/KittyWorkspace.rbxmx) · [Instruções de uso](local-studio/README.md)
+
+O aplicativo organiza arquivos já salvos. O plugin abre o Workspace em um painel à direita no modo de edição do Studio. Ambos funcionam de forma independente do runtime 5.8.1.
+
 ## Executar no Potassium
 
 ```lua

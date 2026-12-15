@@ -1,23 +1,23 @@
 {
   "format": "KITTY-RUNTIME-RELEASE",
-  "version": "5.8.4",
+  "version": "5.9.0",
   "releaseDate": "2026-12-15",
   "main": {
     "file": "main.lua",
-    "bytes": 1687711,
-    "sha256": "bdc6421e64d49590652909884766fc704c9a65f122cc650545629e05e257f8a7"
+    "bytes": 1798535,
+    "sha256": "f1d41eb30343596086978efdea5d9ed4fb527d07819abd9d369f6e39de41b27b"
   },
   "loader": {
     "file": "loader.lua",
     "bytes": 13294,
-    "sha256": "0efa69abe535bafe4d328eb0b0f24f10a18ecc3e6cdd4b55acd9790d18fed2e2"
+    "sha256": "ed5a352f27674c639c9ba80fc67c3371a2124cb8ca14447ca67ed86202554a8f"
   },
-  "mainUrl": "https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/4ff3561b7efef407220b9ed4be7594e414ebef20/main.lua",
+  "mainUrl": "https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/dbe7922f7cf9e54aa9e8687840f6aeb6437a8c29/main.lua",
   "robloxRuntimeTested": false,
   "autoStartsEnabled": false,
   "validation": {
-    "sourceSha256": "bdc6421e64d49590652909884766fc704c9a65f122cc650545629e05e257f8a7",
-    "loaderSha256": "0efa69abe535bafe4d328eb0b0f24f10a18ecc3e6cdd4b55acd9790d18fed2e2",
+    "sourceSha256": "f1d41eb30343596086978efdea5d9ed4fb527d07819abd9d369f6e39de41b27b",
+    "loaderSha256": "ed5a352f27674c639c9ba80fc67c3371a2124cb8ca14447ca67ed86202554a8f",
     "passedChecks": 34,
     "failedChecks": 0,
     "fullProgramExecuted": false,
@@ -196,8 +196,10 @@
     ]
   },
   "changes": [
-    "Animações GMS v1 usam codificação JSON por clipe ou por blocos validados, com retorno ao método anterior em caso de rejeição.",
-    "O manifesto de animações manual e de ALL registra requestToVerifiedSeconds para cada clipe gravado e confirmado por releitura.",
-    "Mantidos os formatos de saída, a divisão de arquivos grandes, o cancelamento e a verificação dos bytes."
+    "KittyHub com abertura, mascote incorporado e navegação lateral em carvão e lilás.",
+    "Export com cinco ações diretas, seções expansíveis e estados de mídia mais detalhados.",
+    "Workspace recolhível na direita, com árvore e propriedades preservadas.",
+    "Ajuste do layout ao tamanho da tela e rolagem nas propriedades e no formulário de repetição.",
+    "A otimização de animações da versão 5.8.4 permanece ativa."
   ]
 }

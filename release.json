@@ -1,23 +1,23 @@
 {
   "format": "KITTY-RUNTIME-RELEASE",
-  "version": "5.8.3",
+  "version": "5.8.4",
   "releaseDate": "2026-12-15",
   "main": {
     "file": "main.lua",
-    "bytes": 1684207,
-    "sha256": "065c753658685299965d82323265e2529c70d1f3b841e4d343e6fe586c0245b4"
+    "bytes": 1687711,
+    "sha256": "bdc6421e64d49590652909884766fc704c9a65f122cc650545629e05e257f8a7"
   },
   "loader": {
     "file": "loader.lua",
     "bytes": 13294,
-    "sha256": "534b304db873724d2f61adb8ca9812eacff096ad177f5d5fe60c8c9b37e07683"
+    "sha256": "0efa69abe535bafe4d328eb0b0f24f10a18ecc3e6cdd4b55acd9790d18fed2e2"
   },
-  "mainUrl": "https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/3c59d33de484dc7342c6b756ab83cd16a5012e25/main.lua",
+  "mainUrl": "https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/4ff3561b7efef407220b9ed4be7594e414ebef20/main.lua",
   "robloxRuntimeTested": false,
   "autoStartsEnabled": false,
   "validation": {
-    "sourceSha256": "065c753658685299965d82323265e2529c70d1f3b841e4d343e6fe586c0245b4",
-    "loaderSha256": "534b304db873724d2f61adb8ca9812eacff096ad177f5d5fe60c8c9b37e07683",
+    "sourceSha256": "bdc6421e64d49590652909884766fc704c9a65f122cc650545629e05e257f8a7",
+    "loaderSha256": "0efa69abe535bafe4d328eb0b0f24f10a18ecc3e6cdd4b55acd9790d18fed2e2",
     "passedChecks": 34,
     "failedChecks": 0,
     "fullProgramExecuted": false,
@@ -196,13 +196,8 @@
     ]
   },
   "changes": [
-    "VFX manual, ALL and automatic bundles acquire verified image and mesh files after snapshots",
-    "per-object and per-property media mappings preserve original references and report missing files",
-    "batch deduplication and verified per-experience cache keep exported batches self-contained",
-    "optional in-memory Open Cloud mediaApiKey and 401 circuit breaker avoid repeated unauthorized downloads",
-    "bounded static Decal XML resolves derived image references without executing asset code",
-    "recognized FileMesh raw bytes retained; supported v1-v4 layouts also export static OBJ with explicit omissions",
-    "partial VFX snapshots retain an already captured rootKey",
-    "manual controls preserved and AUTO remains initially off"
+    "Animações GMS v1 usam codificação JSON por clipe ou por blocos validados, com retorno ao método anterior em caso de rejeição.",
+    "O manifesto de animações manual e de ALL registra requestToVerifiedSeconds para cada clipe gravado e confirmado por releitura.",
+    "Mantidos os formatos de saída, a divisão de arquivos grandes, o cancelamento e a verificação dos bytes."
   ]
 }

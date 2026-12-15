@@ -1,4 +1,4 @@
-# Kitty Moveset 5.8.3
+# Kitty Moveset 5.8.4
 
 Exportação de animações, modelos, VFX, SFX e referências disponíveis ao cliente. A coleta automática é opcional e **começa desligada**. Este repositório distribui o runtime completo, o loader e os hashes da release.
 
@@ -8,7 +8,11 @@ Exportação de animações, modelos, VFX, SFX e referências disponíveis ao cl
 
 O aplicativo organiza arquivos já salvos. O plugin abre o Workspace em um painel à direita no modo de edição do Studio. Ambos funcionam de forma independente do runtime.
 
-## O que mudou na 5.8.3
+## O que mudou na 5.8.4
+
+O Kitty agora gera o JSON de animações em uma chamada por clipe ou em blocos para clipes maiores. A gravação continua conferindo os bytes por releitura. No manifesto manual e na etapa de animações de ALL, `requestToVerifiedSeconds` registra o tempo entre o pedido do clipe e a confirmação do arquivo. Veja as [medições e os limites da comparação](RELEASE_5_8_4.md).
+
+## Histórico da 5.8.3
 
 O botão **VFX**, a etapa VFX de **ALL** e os bundles VFX do AUTO agora tentam salvar as imagens e malhas referenciadas pelos objetos capturados. Primeiro o runtime grava os snapshots; depois transfere a mídia. `media_manifest.json` associa cada arquivo a seu bundle, objeto e propriedade original.
 
@@ -117,7 +121,7 @@ Para montar no Studio, importe o OBJ suportado e as imagens, reaplique as propri
 
 ## Cópia local
 
-Salve `main.lua` como `Kitty/Kitty_Moveset_v5_8_3.lua` no workspace do Potassium e execute o loader, ou execute o main diretamente. Uma alteração no main invalida o pin SHA-256 distribuído.
+Salve `main.lua` como `Kitty/Kitty_Moveset_v5_8_4.lua` no workspace do Potassium e execute o loader, ou execute o main diretamente. Uma alteração no main invalida o pin SHA-256 distribuído.
 
 ## Validação e limites
 

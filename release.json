@@ -1,23 +1,23 @@
 {
   "format": "KITTY-RUNTIME-RELEASE",
-  "version": "5.9.0",
+  "version": "5.9.1",
   "releaseDate": "2026-12-15",
   "main": {
     "file": "main.lua",
-    "bytes": 1798535,
-    "sha256": "f1d41eb30343596086978efdea5d9ed4fb527d07819abd9d369f6e39de41b27b"
+    "bytes": 1843698,
+    "sha256": "287d381ba501a82373038be4d9cd302e25a19bd77762657c2187d6dbf05c759f"
   },
   "loader": {
     "file": "loader.lua",
     "bytes": 13294,
-    "sha256": "ed5a352f27674c639c9ba80fc67c3371a2124cb8ca14447ca67ed86202554a8f"
+    "sha256": "d71c05cc254dc75811cc3d27239736c1de3637fb4f7ace0a4afec8323f9b4983"
   },
-  "mainUrl": "https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/dbe7922f7cf9e54aa9e8687840f6aeb6437a8c29/main.lua",
+  "mainUrl": "https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/35bf7dd480d4ad5e5345a3b20e7d4950fd830c17/main.lua",
   "robloxRuntimeTested": false,
   "autoStartsEnabled": false,
   "validation": {
-    "sourceSha256": "f1d41eb30343596086978efdea5d9ed4fb527d07819abd9d369f6e39de41b27b",
-    "loaderSha256": "ed5a352f27674c639c9ba80fc67c3371a2124cb8ca14447ca67ed86202554a8f",
+    "sourceSha256": "287d381ba501a82373038be4d9cd302e25a19bd77762657c2187d6dbf05c759f",
+    "loaderSha256": "d71c05cc254dc75811cc3d27239736c1de3637fb4f7ace0a4afec8323f9b4983",
     "passedChecks": 34,
     "failedChecks": 0,
     "fullProgramExecuted": false,
@@ -196,10 +196,10 @@
     ]
   },
   "changes": [
-    "KittyHub com abertura, mascote incorporado e navegação lateral em carvão e lilás.",
-    "Export com cinco ações diretas, seções expansíveis e estados de mídia mais detalhados.",
-    "Workspace recolhível na direita, com árvore e propriedades preservadas.",
-    "Ajuste do layout ao tamanho da tela e rolagem nas propriedades e no formulário de repetição.",
-    "A otimização de animações da versão 5.8.4 permanece ativa."
+    "Workspace com árvore hierárquica, ícones por classe, seleção e caminho do objeto.",
+    "Propriedades em grupos com filtro por nome ou valor, visualização em texto e divisor ajustável.",
+    "Reutilização de linhas ao rolar e preservação de seleção e filtros ao reabrir o painel.",
+    "Janelas móveis pelo título com restauração por clique ou toque duplo e cinco abas laterais reordenáveis por alças.",
+    "Alterações de interface sem mudança nas fontes, nos limites de leitura ou nos fluxos de exportação."
   ]
 }

@@ -1,6 +1,12 @@
-# KittyHub 5.9.0
+# KittyHub 5.9.1
 
 Exportação de animações, modelos, VFX, SFX e referências disponíveis ao cliente. A coleta automática é opcional e **começa desligada**. Este repositório distribui o runtime completo, o loader e os hashes da release.
+
+## Workspace e abas móveis
+
+Na [5.9.1](RELEASE_5_9_1.md), abra o **Workspace** na borda direita. Use as setas da árvore e selecione um nome para consultar as propriedades. Digitar filtra a lista. **Enter** ou **Buscar** faz a busca na raiz atual. Arraste a divisória para dar espaço à árvore ou à tabela.
+
+Arraste pelo título para mover qualquer janela. Dois cliques ou toques no título restauram a posição. Para reordenar as cinco abas do editor, arraste pelos três pontos à esquerda. Os ajustes valem durante a sessão.
 
 ## Kitty Local e Workspace para o Studio
 
@@ -127,7 +133,7 @@ Para montar no Studio, importe o OBJ suportado e as imagens, reaplique as propri
 
 ## Cópia local
 
-Salve `main.lua` como `Kitty/Kitty_Moveset_v5_9_0.lua` no workspace do Potassium e execute o loader, ou execute o main diretamente. Uma alteração no main invalida o pin SHA-256 distribuído.
+Salve `main.lua` como `Kitty/Kitty_Moveset_v5_9_1.lua` no workspace do Potassium e execute o loader, ou execute o main diretamente. Uma alteração no main invalida o pin SHA-256 distribuído.
 
 ## Validação e limites
 

@@ -1,4 +1,4 @@
--- Kitty Moveset Studio v5.8.4 | Descoberta por jogo, geração de clipes com poses e exportação em lote.
+-- Kitty Moveset Studio v5.9.0 | Descoberta por jogo, geração de clipes com poses e exportação em lote.
 -- Abra uma vez. O painel usa PlayerGui e o monitor acompanha o respawn.
 -- Relatórios de referências guardam IDs e nomes; poses locais usam o formato GMS-ANIMATION.
 -- KITTY_TEST_BEGIN media_access
@@ -1043,7 +1043,7 @@ do
     for _, existing in ipairs(guiParent:GetChildren()) do
         if existing.Name == "Kitty_MovesetStudio" and existing:IsA("ScreenGui") and existing:GetAttribute("KittyInternal") == true then
             local revision = existing:GetAttribute("KittyRevision")
-            if revision == "5.8.4" and existing:GetAttribute("KittyAutoCapable")==true and KittyMediaAccess.getApiKey()==nil then
+            if revision == "5.9.0" and existing:GetAttribute("KittyAutoCapable")==true and KittyMediaAccess.getApiKey()==nil then
                 local panel = existing:FindFirstChild("Editor")
                 if not reopened and panel and panel:IsA("GuiObject") then
                     existing.Enabled = true
@@ -1072,7 +1072,7 @@ end
 -- Export state: identifiers are strings; no asset access is bypassed.
 local AnimationExport = (function()
     local E = {
-        version = "5.8.4", alive = true, busy = false,
+        version = "5.9.0", alive = true, busy = false,
         tracks = setmetatable({}, { __mode = "k" }),
         observed = {}, lastPlayed = nil, job = nil, statusSink = nil,
     }
@@ -5641,13 +5641,1114 @@ end))
 if LocalPlayer.Character then attachCharacter(LocalPlayer.Character)end
 
 -- =====================================================================
--- UI KIT  (rigid black+orange, matching the Parry Studio)
+-- KittyHub / Painel lateral
 -- =====================================================================
-local TH = {
-    bg = Color3.fromRGB(10, 10, 11), panel = Color3.fromRGB(16, 16, 17), card = Color3.fromRGB(24, 24, 25),
-    line = Color3.fromRGB(255, 122, 20), accent = Color3.fromRGB(255, 148, 34), text = Color3.fromRGB(233, 233, 234),
-    sub = Color3.fromRGB(150, 150, 154), green = Color3.fromRGB(78, 205, 120), red = Color3.fromRGB(232, 84, 84),
+AnimationExport.visual={main={},export={},modules={},adapters={}}
+-- KITTY_UI_BEGIN KittyLateralLayout
+AnimationExport.visual.modules.lateral=(function()
+-- KittyHub lateral presentation adapter, integrated with 5.9.0.
+-- Loading this module does not create UI. It never creates or replaces a data callback.
+-- Host references are explicit. Unknown interactive controls prevent attachment.
+
+local Lateral = {}
+local mounted = setmetatable({}, { __mode = "k" })
+
+local MAIN = {
+    root="Frame", bar="Frame", body="Frame", title="TextLabel",
+    enableButton="GuiButton", captureButton="GuiButton", saveButton="GuiButton",
+    exportButton="GuiButton", importBox="TextBox", importButton="GuiButton",
+    customAttackButton="GuiButton", autoShortcut="GuiButton", infoButton="GuiButton", closeButton="GuiButton",
+    movesTitle="TextLabel", restoreButton="GuiButton", styleField="TextBox", clearSlotsButton="GuiButton",
+    slotScroll="ScrollingFrame", currentTitle="TextLabel", currentFrame="Frame",
+    candidateTitle="TextLabel", candidateFrame="Frame", applyButton="GuiButton", revertButton="GuiButton",
+    paletteTitle="TextLabel", saveIdsButton="GuiButton", searchBox="TextBox", refreshButton="GuiButton",
+    filterButton="GuiButton", filterPopup="Frame", paletteScroll="ScrollingFrame",
+    palettePrevious="GuiButton", paletteNext="GuiButton", paletteInfo="TextLabel",
+    propertiesTitle="TextLabel", propertiesPanel="Frame",
 }
+local EXPORT = {
+    dialog="Frame", scale="UIScale", title="TextLabel", closeButton="GuiButton", targets="TextLabel",
+    animationButton="GuiButton", vfxButton="GuiButton", audioButton="GuiButton", modelButton="GuiButton", allButton="GuiButton",
+    avScopeButton="GuiButton", audioFilesButton="GuiButton", pcdButton="GuiButton", helpLabel="TextLabel",
+    status="TextLabel", progress="Frame", reportBox="TextBox", copyHint="TextLabel",
+    retryButton="GuiButton", retryPanel="Frame", autoControl="GuiButton", autoStop="GuiButton", autoState="TextLabel",
+    placeButton="GuiButton", workspaceButton="GuiButton", folderButton="GuiButton",
+}
+
+function Lateral.GetTheme()
+    -- Merge into the existing TH before host UI construction. Keep semantic state colors.
+    return {
+        bg=Color3.fromRGB(25,23,29), panel=Color3.fromRGB(37,33,43), card=Color3.fromRGB(45,40,51),
+        line=Color3.fromRGB(73,65,79), accent=Color3.fromRGB(193,167,229),
+        text=Color3.fromRGB(240,237,244), sub=Color3.fromRGB(170,163,177),
+        green=Color3.fromRGB(116,205,151), red=Color3.fromRGB(232,119,129),
+    }
+end
+
+local function clamp(n, low, high) return math.max(low, math.min(high, n)) end
+local function isA(object, class)
+    local ok, result = pcall(function() return object:IsA(class) end)
+    return ok and result == true
+end
+local function descendant(object, root)
+    local ok, result = pcall(function() return object:IsDescendantOf(root) end)
+    return ok and result == true
+end
+local function interactive(object)
+    return isA(object,"GuiButton") or isA(object,"TextBox") or isA(object,"ViewportFrame")
+end
+local function objectName(object)
+    local ok, result = pcall(function() return object:GetFullName() end)
+    return ok and result or "unknown UI object"
+end
+
+local function preflight(refs, schema, rootKey, containerKeys)
+    if type(refs) ~= "table" then return nil, "Expected an explicit UI reference table" end
+    local root = refs[rootKey]
+    if not isA(root,"Frame") then return nil, "Missing or invalid reference: " .. rootKey end
+    local screen = root.Parent
+    if not isA(screen,"ScreenGui") then return nil, "The host root must remain directly under its ScreenGui" end
+    local direct, containers, legacy = {}, {}, {}
+    for key, class in pairs(schema) do
+        local object = refs[key]
+        if not isA(object,class) then return nil, "Missing or invalid reference: " .. key .. " (" .. class .. ")" end
+        if direct[object] then return nil, "Duplicate UI reference: " .. key .. " / " .. direct[object] end
+        if object ~= root and not descendant(object,root) then return nil, "Reference outside host root: " .. key end
+        direct[object] = key
+    end
+    for _, key in ipairs(containerKeys) do containers[#containers + 1] = refs[key] end
+    if refs.legacyHidden ~= nil and type(refs.legacyHidden) ~= "table" then
+        return nil, "legacyHidden must be an explicit array of existing hidden controls"
+    end
+    for index, object in ipairs(refs.legacyHidden or {}) do
+        if not isA(object,"GuiObject") or not descendant(object,root) or object.Visible ~= false then
+            return nil, "Invalid or visible legacyHidden reference at index " .. index
+        end
+        if direct[object] or legacy[object] then return nil, "Duplicate legacyHidden reference at index " .. index end
+        legacy[object] = true
+    end
+    local function check(owned)
+        local issues = {}
+        for _, object in ipairs(root:GetDescendants()) do
+            if interactive(object) and not direct[object] and not (owned and owned[object]) then
+                local covered = false
+                for _, container in ipairs(containers) do
+                    if descendant(object,container) then covered = true; break end
+                end
+                if not covered then
+                    for container in pairs(legacy) do
+                        if object == container or descendant(object,container) then covered = true; break end
+                    end
+                end
+                if not covered then issues[#issues + 1] = objectName(object) end
+            end
+        end
+        return #issues == 0, issues
+    end
+    local covered, issues = check()
+    if not covered then return nil, "Unmapped interactive controls: " .. table.concat(issues, ", ") end
+    return { root=root, screen=screen, check=check }
+end
+
+local function newContext(checked)
+    local ctx = { root=checked.root, screen=checked.screen, owned={}, objects={}, changes={}, seen={}, connections={}, closed=false }
+    function ctx:set(object, values)
+        if self.owned[object] then
+            for key, value in pairs(values) do object[key] = value end
+            return
+        end
+        local seen = self.seen[object]
+        if not seen then seen = {}; self.seen[object] = seen end
+        for key, value in pairs(values) do
+            if not seen[key] then
+                self.changes[#self.changes + 1] = { object=object, key=key, value=object[key] }
+                seen[key] = true
+            end
+            object[key] = value
+        end
+    end
+    function ctx:make(class, values, parent)
+        local object = Instance.new(class)
+        self.owned[object] = true
+        self.objects[#self.objects + 1] = object
+        for key, value in pairs(values or {}) do object[key] = value end
+        object.Parent = parent
+        return object
+    end
+    function ctx:connect(signal, callback)
+        local connection = signal:Connect(callback)
+        self.connections[#self.connections + 1] = connection
+        return connection
+    end
+    function ctx:place(object, parent, x, y, width, height)
+        self:set(object, { Parent=parent, AnchorPoint=Vector2.new(0,0), Position=UDim2.fromOffset(x,y), Size=UDim2.fromOffset(width,height) })
+    end
+    function ctx:dispose(restore)
+        if self.closed then return true, {} end
+        self.closed = true
+        mounted[self.root] = nil
+        for _, connection in ipairs(self.connections) do pcall(function() connection:Disconnect() end) end
+        local failures = {}
+        if restore then
+            -- Detach every host object from owned wrappers BEFORE destroying wrappers.
+            for index = #self.changes, 1, -1 do
+                local change = self.changes[index]
+                if change.key == "Parent" then
+                    local ok, problem = pcall(function() change.object.Parent = change.value end)
+                    if not ok then failures[#failures + 1] = tostring(problem) end
+                end
+            end
+            for index = #self.changes, 1, -1 do
+                local change = self.changes[index]
+                if change.key ~= "Parent" then
+                    local ok, problem = pcall(function() change.object[change.key] = change.value end)
+                    if not ok then failures[#failures + 1] = tostring(problem) end
+                end
+            end
+            -- A host object whose Parent could not be restored must not be destroyed indirectly.
+            for _, object in ipairs(self.objects) do
+                local containsHost = false
+                for original in pairs(self.seen) do
+                    if descendant(original,object) then containsHost = true; break end
+                end
+                if not containsHost then pcall(function() object:Destroy() end)
+                else failures[#failures + 1] = "Wrapper retained to protect a host control: " .. objectName(object) end
+            end
+        end
+        -- If the host root itself is dying, Roblox owns the descendant destruction.
+        self.connections, self.changes, self.seen, self.objects, self.owned = {}, {}, {}, {}, {}
+        return #failures == 0, failures
+    end
+    function ctx:finish(api)
+        function api:IsAttached() return not ctx.closed end
+        function api:Destroy() return ctx:dispose(true) end
+        function api:CheckCoverage()
+            if ctx.closed then return false, {"Adapter is detached"} end
+            return checked.check(ctx.owned)
+        end
+        ctx:connect(ctx.root.Destroying, function() ctx:dispose(false) end)
+        ctx:connect(ctx.root.AncestryChanged, function()
+            if not ctx.closed and ctx.root.Parent ~= ctx.screen then ctx:dispose(true) end
+        end)
+        ctx:connect(ctx.screen:GetPropertyChangedSignal("AbsoluteSize"), function() api:Relayout() end)
+        mounted[ctx.root] = api
+    end
+    return ctx
+end
+
+local function text(ctx, parent, caption, color, size)
+    return ctx:make("TextLabel", {
+        Text=caption, TextColor3=color, TextSize=size or 12, Font=Enum.Font.GothamMedium,
+        TextXAlignment=Enum.TextXAlignment.Left, BackgroundTransparency=1, BorderSizePixel=0, Active=false,
+    }, parent)
+end
+local function button(ctx, parent, caption, theme)
+    return ctx:make("TextButton", {
+        Text=caption, TextColor3=theme.text, TextSize=11, Font=Enum.Font.GothamMedium,
+        BackgroundColor3=theme.card, BorderSizePixel=0, AutoButtonColor=true,
+    }, parent)
+end
+local function page(ctx, parent, name, theme, horizontal)
+    return ctx:make("ScrollingFrame", {
+        Name=name, BackgroundTransparency=1, BorderSizePixel=0, ScrollBarThickness=5,
+        ScrollBarImageColor3=theme.line, ScrollingDirection=horizontal and Enum.ScrollingDirection.XY or Enum.ScrollingDirection.Y,
+        CanvasSize=UDim2.fromOffset(0,0), Visible=false, ClipsDescendants=true,
+    }, parent)
+end
+local function logo(ctx, parent, options)
+    if not options.paint and (type(options.logoImage)~="string" or options.logoImage=="") then return nil end
+    local mark=ctx:make("ImageLabel", {
+        Name="KittyMascot", Image=options.logoImage or "", ScaleType=Enum.ScaleType.Fit,
+        BackgroundTransparency=1, BorderSizePixel=0, Active=false,
+    }, parent)
+    if options.paint then options.paint(mark) end
+    return mark
+end
+local function corner(ctx,parent,radius)
+    if not parent:FindFirstChildOfClass("UICorner") then
+        ctx:make("UICorner",{CornerRadius=UDim.new(0,radius or 6)},parent)
+    end
+end
+local function sectionStyle(ctx,buttonObject,theme)
+    corner(ctx,buttonObject,6)
+    ctx:set(buttonObject,{Font=Enum.Font.GothamMedium,TextSize=12,TextColor3=theme.text,
+        BackgroundColor3=theme.card,TextXAlignment=Enum.TextXAlignment.Left})
+    ctx:make("UIPadding",{PaddingLeft=UDim.new(0,13),PaddingRight=UDim.new(0,12)},buttonObject)
+    local arrow=text(ctx,buttonObject,"›",theme.accent,20)
+    arrow.Position=UDim2.new(1,-13,0,0)
+    arrow.Size=UDim2.new(0,12,1,0)
+    arrow.TextXAlignment=Enum.TextXAlignment.Right
+end
+-- Small line icons drawn locally, so navigation also works without an icon asset.
+local function icon(ctx,parent,key,color)
+    local canvas=ctx:make("Frame",{Name="Icon",BackgroundTransparency=1,Size=UDim2.fromOffset(22,22),
+        Position=UDim2.new(.5,-11,0,9),BorderSizePixel=0,Active=false},parent)
+    local function line(x,y,x2,y2,t)
+        local dx,dy=x2-x,y2-y
+        local piece=ctx:make("Frame",{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromOffset((x+x2)/2,(y+y2)/2),
+            Size=UDim2.fromOffset(math.sqrt(dx*dx+dy*dy)+1,t or 2),Rotation=math.deg(math.atan(dy/(dx==0 and .0001 or dx))),
+            BackgroundColor3=color,BorderSizePixel=0,Active=false},canvas)
+        corner(ctx,piece,2)
+    end
+    if key=="moves" then
+        line(5,2,5,20);line(5,2,19,11);line(5,20,19,11)
+    elseif key=="palette" then
+        line(1,7,11,2);line(11,2,21,7)
+        for i=7,15,4 do line(1,i,11,i+5);line(11,i+5,21,i) end
+    elseif key=="properties" then
+        for i=4,18,7 do
+            local x=i==11 and 7 or 15
+            line(2,i,20,i);line(x-1,i,x+1,i,6)
+        end
+    elseif key=="export" then
+        line(11,2,11,15);line(6,7,11,2);line(11,2,16,7)
+        line(2,14,2,20);line(2,20,20,20);line(20,20,20,14)
+    else
+        for i=4,18,7 do line(i-1,11,i+1,11,4) end
+    end
+end
+local function finishOrRollback(ctx, build)
+    local ok, api = pcall(build)
+    if ok then return api end
+    local _, failures = ctx:dispose(true)
+    return nil, "Presentation attachment failed: " .. tostring(api)
+        .. (#failures > 0 and ("; restore issues: " .. table.concat(failures," | ")) or "")
+end
+
+function Lateral.attachMain(refs, options)
+    if type(refs)=="table" and mounted[refs.root] then return mounted[refs.root] end
+    local checked, problem = preflight(refs, MAIN, "root", {
+        "slotScroll", "currentFrame", "candidateFrame", "filterPopup", "paletteScroll", "propertiesPanel",
+    })
+    if not checked then return nil, problem end
+    local o, theme = options or {}, Lateral.GetTheme()
+    local ctx = newContext(checked)
+    return finishOrRollback(ctx, function()
+        local root, body, bar = refs.root, refs.body, refs.bar
+        local api = { navigation={}, pageFrames={}, selectedPage="moves" }
+        local rail = ctx:make("ScrollingFrame", {
+            Name="KittyNavigation",BackgroundColor3=theme.bg,BorderSizePixel=0,
+            ScrollingDirection=Enum.ScrollingDirection.Y,CanvasSize=UDim2.fromOffset(0,326),
+            ScrollBarThickness=3,ScrollBarImageColor3=theme.line,ClipsDescendants=true,
+        }, root)
+        local brand = text(ctx,bar,"KittyHub",theme.text,24)
+        brand.Font=Enum.Font.GothamBold
+        corner(ctx,root,10)
+        corner(ctx,bar,10)
+        ctx:set(root,{Active=true})
+        for _,key in ipairs({"enableButton","closeButton","captureButton","saveButton","autoShortcut","customAttackButton",
+            "infoButton","importBox","importButton","restoreButton","styleField","clearSlotsButton","applyButton","revertButton",
+            "searchBox","refreshButton","saveIdsButton","filterButton","palettePrevious","paletteNext"}) do corner(ctx,refs[key]) end
+        ctx:set(refs.applyButton,{BackgroundColor3=theme.accent,TextColor3=theme.bg,Font=Enum.Font.GothamBold})
+        for _,obj in ipairs({refs.styleField,refs.searchBox,refs.importBox}) do
+            ctx:make("UIPadding",{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)},obj)
+            ctx:set(obj,{PlaceholderColor3=theme.sub})
+        end
+        ctx:set(refs.revertButton,{TextColor3=theme.text})
+        ctx:set(refs.title,{TextColor3=theme.sub})
+        ctx:set(refs.movesTitle,{TextSize=14,Font=Enum.Font.GothamBold,TextColor3=theme.text})
+        ctx:set(refs.paletteTitle,{TextSize=14,Font=Enum.Font.GothamBold,TextColor3=theme.text})
+        ctx:set(refs.propertiesTitle,{TextSize=14,Font=Enum.Font.GothamBold,TextColor3=theme.text})
+        local mascot = logo(ctx,bar,o)
+        local pageNames = { moves="Movimentos", palette="Paleta", properties="Propriedades", more="Mais opções" }
+        for _, key in ipairs({"moves","palette","properties","more"}) do
+            api.pageFrames[key] = page(ctx,body,"KittyPage_" .. key,theme,key=="properties" or key=="palette")
+            local nav = button(ctx,rail,pageNames[key],theme)
+            api.navigation[key] = nav
+            ctx:connect(nav.Activated,function() api:SelectPage(key) end)
+        end
+        api.navigation.export = refs.exportButton -- the original data action and connection
+        local empty=text(ctx,api.pageFrames.moves,"Sem movimentos",theme.text,13)
+        local nextStep=text(ctx,api.pageFrames.moves,"Mais opções  ›  Capturar",theme.sub,11)
+        for _,tip in ipairs({empty,nextStep}) do
+            tip.ZIndex=4
+            tip.TextXAlignment=Enum.TextXAlignment.Center
+        end
+        function api:SetEmpty(isEmpty)
+            if ctx.closed then return end
+            empty.Visible=isEmpty
+            nextStep.Visible=isEmpty
+        end
+        for key,nav in pairs(api.navigation) do
+            corner(ctx,nav,7)
+            ctx:set(nav,{TextSize=11,TextYAlignment=Enum.TextYAlignment.Bottom,TextColor3=theme.text})
+            ctx:make("UIPadding",{PaddingBottom=UDim.new(0,7)},nav)
+            icon(ctx,nav,key,theme.text)
+        end
+        ctx:set(refs.exportButton,{BackgroundColor3=theme.panel})
+        local propertyNotice = text(ctx,api.pageFrames.properties,"Timeline completa · role horizontalmente",theme.sub,11)
+        local optionsTitle = text(ctx,api.pageFrames.more,"Ações e configuração",theme.text,15)
+        local importTitle = text(ctx,api.pageFrames.more,"Importar configuração",theme.sub,12)
+        local firstLayout = true
+
+        function api:SelectPage(key)
+            if ctx.closed or not self.pageFrames[key] then return false end
+            self.selectedPage = key
+            for name, frame in pairs(self.pageFrames) do
+                frame.Visible = name == key
+                self.navigation[name].BackgroundColor3 = name == key and Color3.fromRGB(93,76,115) or theme.bg
+            end
+            return true
+        end
+        function api:Relayout()
+            if ctx.closed then return end
+            local viewport = checked.screen.AbsoluteSize
+            if viewport.X <= 0 or viewport.Y <= 0 then return end
+            local w = math.min(clamp(tonumber(o.width) or 484,420,620), math.max(260,viewport.X-48))
+            local top = math.min(tonumber(o.topInset) or 58,math.max(0,viewport.Y-320))
+            local h = math.max(260,viewport.Y-top-12)
+            local x, y = math.max(0,math.min(12,viewport.X-w)), top
+            if not firstLayout then
+                -- Preserve host drag. Only clamp the current position to the resized screen.
+                x = root.Position.X.Scale * viewport.X + root.Position.X.Offset
+                y = root.Position.Y.Scale * viewport.Y + root.Position.Y.Offset
+                x, y = clamp(x,0,math.max(0,viewport.X-w-32)), clamp(y,0,math.max(0,viewport.Y-h))
+            end
+            firstLayout = false
+            ctx:set(root,{AnchorPoint=Vector2.new(0,0),Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=theme.bg})
+            ctx:place(bar,root,0,0,w,96)
+            ctx:set(bar,{BackgroundColor3=theme.panel})
+            local textX = mascot and 92 or 16
+            ctx:place(brand,bar,textX,10,w-textX-44,30)
+            if mascot then ctx:place(mascot,bar,4,4,86,86) end
+            ctx:place(refs.title,bar,textX,43,w-textX-44,18)
+            ctx:set(refs.title,{TextSize=11})
+            ctx:place(refs.enableButton,bar,textX,65,132,24)
+            ctx:place(refs.closeButton,bar,w-36,10,28,24)
+            local railW = w<400 and 80 or 98
+            local contentW=w-railW-22
+            for _,nav in pairs(api.navigation) do ctx:set(nav,{TextSize=w<400 and 9 or 11}) end
+            ctx:place(rail,root,0,100,railW,h-100)
+            rail.CanvasSize=UDim2.fromOffset(0,math.max(326,h-100))
+            ctx:place(body,root,railW+10,104,contentW,h-116)
+            ctx:place(api.navigation.moves,rail,5,10,railW-10,54)
+            ctx:place(api.navigation.palette,rail,5,70,railW-10,54)
+            ctx:place(api.navigation.properties,rail,5,130,railW-10,54)
+            ctx:place(refs.exportButton,rail,5,190,railW-10,54)
+            ctx:place(api.navigation.more,rail,5,math.max(250,h-168),railW-10,54)
+            for _, frame in pairs(api.pageFrames) do
+                frame.Position=UDim2.fromOffset(0,0);frame.Size=UDim2.new(1,0,1,0)
+            end
+            local c, moves, palettePage, props, more = contentW-8,api.pageFrames.moves,api.pageFrames.palette,api.pageFrames.properties,api.pageFrames.more
+            local compact = c<228
+            ctx:place(refs.movesTitle,moves,0,0,c-(compact and 69 or 95),24)
+            ctx:set(refs.movesTitle,{TextSize=compact and 10 or 14})
+            ctx:place(refs.restoreButton,moves,c-(compact and 66 or 90),0,compact and 66 or 90,24)
+            ctx:place(refs.styleField,moves,0,30,c-58,28)
+            ctx:place(refs.clearSlotsButton,moves,c-52,30,52,28)
+            local listHeight=math.max(96,math.min(300,h-505))
+            local viewH=math.max(112,math.min(194,h-420))
+            local baseY=76+listHeight
+            ctx:place(refs.slotScroll,moves,0,66,c,listHeight)
+            ctx:place(empty,moves,0,42+listHeight*.5,c,24)
+            ctx:place(nextStep,moves,0,66+listHeight*.5,c,22)
+            local half = (c-8)/2
+            ctx:place(refs.currentTitle,moves,0,baseY,half,28)
+            ctx:place(refs.candidateTitle,moves,half+8,baseY,half,28)
+            ctx:set(refs.currentTitle,{TextWrapped=true,TextSize=10})
+            ctx:set(refs.candidateTitle,{TextWrapped=true,TextSize=10})
+            ctx:place(refs.currentFrame,moves,0,baseY+30,half,viewH)
+            ctx:place(refs.candidateFrame,moves,half+8,baseY+30,half,viewH)
+            local actionY=baseY+viewH+42
+            ctx:place(refs.applyButton,moves,0,actionY,compact and c or half,34)
+            ctx:place(refs.revertButton,moves,compact and 0 or half+8,compact and actionY+42 or actionY,compact and c or half,34)
+            moves.CanvasSize=UDim2.fromOffset(0,actionY+(compact and 88 or 48))
+
+            local pc=math.max(c,300)
+            ctx:place(refs.paletteTitle,palettePage,0,0,pc,24)
+            ctx:place(refs.searchBox,palettePage,0,32,pc,30)
+            ctx:place(refs.refreshButton,palettePage,0,70,76,28)
+            ctx:place(refs.saveIdsButton,palettePage,84,70,90,28)
+            ctx:place(refs.filterButton,palettePage,182,70,pc-182,28)
+            local listH=math.max(180,h-318)
+            ctx:place(refs.paletteScroll,palettePage,0,108,pc,listH)
+            ctx:place(refs.filterPopup,palettePage,pc-150,100,150,160)
+            ctx:place(refs.palettePrevious,palettePage,0,118+listH,90,28)
+            ctx:place(refs.paletteInfo,palettePage,96,118+listH,pc-192,28)
+            ctx:place(refs.paletteNext,palettePage,pc-90,118+listH,90,28)
+            palettePage.CanvasSize=UDim2.fromOffset(pc+8,listH+160)
+
+            ctx:place(refs.propertiesTitle,props,0,0,904,24)
+            ctx:place(propertyNotice,props,0,26,904,22)
+            local trackH=math.max(260,h-208,60+24*(self.propertyRows or 0))
+            ctx:place(refs.propertiesPanel,props,0,56,904,trackH)
+            -- The original timeline, its popup, coordinates and descendants stay together.
+            props.CanvasSize=UDim2.fromOffset(918,trackH+74)
+
+            ctx:place(optionsTitle,more,0,0,c,26)
+            local rowY=36
+            for _, object in ipairs({refs.captureButton,refs.saveButton,refs.customAttackButton,refs.autoShortcut,refs.infoButton}) do
+                ctx:place(object,more,0,rowY,c,34);rowY=rowY+42
+            end
+            ctx:place(importTitle,more,0,rowY+4,c,24)
+            ctx:place(refs.importBox,more,0,rowY+34,c,34)
+            ctx:place(refs.importButton,more,0,rowY+76,c,34)
+            more.CanvasSize=UDim2.fromOffset(0,rowY+126)
+        end
+        function api:SetPropertyRows(n)
+            if ctx.closed or self.propertyRows==n then return end
+            self.propertyRows=n
+            self:Relayout()
+        end
+        api:Relayout()
+        api:SelectPage("moves")
+        ctx:finish(api)
+        return api
+    end)
+end
+
+function Lateral.attachExport(refs, options)
+    if type(refs)=="table" and mounted[refs.dialog] then return mounted[refs.dialog] end
+    local checked, problem = preflight(refs, EXPORT, "dialog", {"retryPanel","progress"})
+    if not checked then return nil, problem end
+    local o, theme = options or {}, Lateral.GetTheme()
+    local ctx = newContext(checked)
+    return finishOrRollback(ctx, function()
+        local dialog = refs.dialog
+        local api = {sections={}, sectionButtons={}}
+        local flow=page(ctx,dialog,"KittyExportSections",theme,false)
+        flow.Visible=true
+        local mascot=logo(ctx,dialog,o)
+        ctx:set(dialog,{Active=true})
+        corner(ctx,dialog,10)
+        ctx:set(refs.title,{TextSize=17,Font=Enum.Font.GothamBold})
+        for _,key in ipairs({"closeButton","retryButton","autoControl","autoStop","pcdButton","avScopeButton","audioFilesButton","progress","reportBox"}) do
+            corner(ctx,refs[key],6)
+        end
+        for _,key in ipairs({"animationButton","vfxButton","audioButton","modelButton","allButton","placeButton","workspaceButton","folderButton"}) do
+            sectionStyle(ctx,refs[key],theme)
+        end
+        ctx:set(refs.retryButton,{TextColor3=theme.accent})
+        ctx:set(refs.status,{TextSize=12,TextWrapped=true,TextTruncate=Enum.TextTruncate.AtEnd})
+        local order={"manual","options","automatic","files","results"}
+        local names={manual="Exportação manual",options="Opções",automatic="Automático",files="Arquivos",results="Resultado / relatório"}
+        for _, key in ipairs(order) do
+            local group=ctx:make("Frame",{Name="KittyExport_"..key,BackgroundTransparency=1,BorderSizePixel=0},flow)
+            local heading=button(ctx,group,names[key],theme)
+            heading.TextXAlignment=Enum.TextXAlignment.Left
+            heading.TextSize=13
+            heading.BackgroundColor3=theme.panel
+            corner(ctx,heading,6)
+            ctx:make("UIPadding",{PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,8)},heading)
+            local glyph=text(ctx,heading,"",theme.accent,16)
+            glyph.Size=UDim2.new(0,16,1,0)
+            glyph.Position=UDim2.new(1,-16,0,0)
+            glyph.TextXAlignment=Enum.TextXAlignment.Center
+            local content=ctx:make("Frame",{Name="Content",BackgroundTransparency=1,BorderSizePixel=0},group)
+            api.sections[key]={frame=group,header=heading,indicator=glyph,content=content,expanded=key=="manual" or key=="files"}
+            api.sectionButtons[key]=heading
+            ctx:connect(heading.Activated,function() api:SetSectionExpanded(key,not api.sections[key].expanded) end)
+        end
+        local retryHost=page(ctx,dialog,"KittyRetryViewport",theme,true)
+        retryHost.BackgroundColor3=theme.bg;retryHost.BackgroundTransparency=0
+        retryHost.ZIndex=refs.retryPanel.ZIndex
+        retryHost.Active=true
+        retryHost.Visible=refs.retryPanel.Visible
+        api.retryViewport=retryHost
+        ctx:connect(refs.retryPanel:GetPropertyChangedSignal("Visible"),function()
+            if not ctx.closed then retryHost.Visible=refs.retryPanel.Visible end
+        end)
+        function api:SetSectionExpanded(key, expanded)
+            if ctx.closed or not self.sections[key] or type(expanded)~="boolean" then return false end
+            self.sections[key].expanded=expanded
+            self:Relayout()
+            return true
+        end
+        function api:Relayout()
+            if ctx.closed then return end
+            local viewport=checked.screen.AbsoluteSize
+            if viewport.X<=0 or viewport.Y<=0 then return end
+            local overlay=viewport.X<944
+            local w=math.min(overlay and 484 or clamp(tonumber(o.width) or 396,360,520),math.max(260,viewport.X-48))
+            local top=math.min(tonumber(o.topInset) or 58,math.max(0,viewport.Y-320))
+            local h=math.max(260,viewport.Y-top-12)
+            local left=overlay and 12 or (tonumber(o.left) or 508)
+            left=clamp(left,0,math.max(0,viewport.X-w-36))
+            ctx:set(refs.scale,{Scale=1})
+            ctx:set(dialog,{AnchorPoint=Vector2.new(0,0),Position=UDim2.fromOffset(left,top),Size=UDim2.fromOffset(w,h),BackgroundColor3=theme.bg})
+            local titleLeft=mascot and 48 or 12
+            ctx:place(refs.title,dialog,titleLeft,10,w-titleLeft-44,28)
+            ctx:place(refs.closeButton,dialog,w-36,12,26,24)
+            if mascot then ctx:place(mascot,dialog,10,4,32,38) end
+            ctx:place(refs.status,dialog,12,48,w-24,54)
+            ctx:place(refs.progress,dialog,12,106,w-24,6)
+            ctx:place(refs.retryButton,dialog,12,120,w-24,32)
+            flow.Position=UDim2.fromOffset(10,162);flow.Size=UDim2.new(1,-20,1,-174)
+            local c=w-30
+            local heights={manual=198,options=338,automatic=156,files=118,results=310}
+            local y=0
+            for _, key in ipairs(order) do
+                local section=self.sections[key]
+                local height=section.expanded and heights[key] or 0
+                section.frame.Position=UDim2.fromOffset(0,y);section.frame.Size=UDim2.fromOffset(c,38+height)
+                section.header.Position=UDim2.fromOffset(0,0);section.header.Size=UDim2.fromOffset(c,34)
+                section.header.Text=names[key]
+                section.indicator.Text=section.expanded and "−" or "+"
+                section.content.Position=UDim2.fromOffset(0,38);section.content.Size=UDim2.fromOffset(c,height)
+                section.content.Visible=section.expanded
+                y=y+42+height
+            end
+            flow.CanvasSize=UDim2.fromOffset(0,y)
+            local manual=self.sections.manual.content
+            for index,object in ipairs({refs.animationButton,refs.vfxButton,refs.audioButton,refs.modelButton,refs.allButton}) do
+                ctx:place(object,manual,1,(index-1)*39+1,c-2,33)
+            end
+            local choices=self.sections.options.content
+            for index,object in ipairs({refs.audioFilesButton,refs.pcdButton,refs.avScopeButton}) do
+                ctx:place(object,choices,0,(index-1)*38,c,30)
+            end
+            ctx:place(refs.targets,choices,0,120,c,82)
+            ctx:place(refs.helpLabel,choices,0,204,c,130)
+            local automatic=self.sections.automatic.content
+            ctx:place(refs.autoControl,automatic,0,0,c,32)
+            ctx:place(refs.autoStop,automatic,0,40,c,30)
+            ctx:place(refs.autoState,automatic,0,76,c,78)
+            local files=self.sections.files.content
+            for index,object in ipairs({refs.placeButton,refs.workspaceButton,refs.folderButton}) do
+                ctx:place(object,files,1,(index-1)*39+1,c-2,33)
+            end
+            local results=self.sections.results.content
+            ctx:place(refs.reportBox,results,0,0,c,260)
+            ctx:place(refs.copyHint,results,0,268,c,36)
+            ctx:set(refs.copyHint,{TextWrapped=true})
+            -- Original retry surface stays wide. This includes USAR NA PALETA and all existing children.
+            retryHost.Position=UDim2.fromOffset(0,44);retryHost.Size=UDim2.new(1,0,1,-44)
+            retryHost.CanvasSize=UDim2.fromOffset(748,700)
+            ctx:place(refs.retryPanel,retryHost,0,0,740,690)
+        end
+        api:Relayout()
+        ctx:finish(api)
+        return api
+    end)
+end
+
+return Lateral
+end)()
+-- KITTY_UI_END KittyLateralLayout
+-- KITTY_UI_BEGIN KittyVisualShell
+AnimationExport.visual.modules.shell=(function()
+-- Presentation-only staging module for KittyHub.
+-- Requiring this file creates no UI. The host explicitly calls mountSplash or attachExplorer.
+-- The host keeps every data model, action callback, search, export and AUTO state.
+
+local VisualShell = {}
+local mountedSplashes = setmetatable({}, { __mode = "k" })
+local mountedDocks = setmetatable({}, { __mode = "k" })
+
+local DEFAULT_PALETTE = {
+    background = Color3.fromRGB(38, 39, 42),
+    surface = Color3.fromRGB(46, 47, 51),
+    border = Color3.fromRGB(66, 68, 73),
+    text = Color3.fromRGB(238, 239, 242),
+    muted = Color3.fromRGB(174, 177, 185),
+    accent = Color3.fromRGB(130, 158, 255),
+}
+
+local function palette(values)
+    local result = {}
+    for key, value in pairs(DEFAULT_PALETTE) do
+        result[key] = values and values[key] or value
+    end
+    return result
+end
+
+local function make(className, properties, parent)
+    local object = Instance.new(className)
+    for key, value in pairs(properties) do object[key] = value end
+    object.Parent = parent
+    return object
+end
+
+local function label(parent, text, properties)
+    local p = properties or {}
+    p.Text = text
+    p.BackgroundTransparency = 1
+    p.BorderSizePixel = 0
+    p.Active = false
+    p.Font = p.Font or Enum.Font.GothamMedium
+    p.TextSize = p.TextSize or 12
+    p.TextXAlignment = p.TextXAlignment or Enum.TextXAlignment.Left
+    return make("TextLabel", p, parent)
+end
+
+local function disconnect(connections)
+    for _, connection in ipairs(connections) do connection:Disconnect() end
+    table.clear(connections)
+end
+
+local function cancelTimer(thread)
+    if thread and thread ~= coroutine.running() then
+        pcall(task.cancel, thread)
+    end
+end
+
+-- A small centered card, without a full-screen input layer or a fabricated progress bar.
+-- Finish is called when the host UI is ready. The timeout only removes the visual card.
+function VisualShell.mountSplash(screen, options)
+    assert(screen and screen:IsA("ScreenGui"), "mountSplash requires the host ScreenGui")
+    local existing = mountedSplashes[screen]
+    if existing then return existing end
+    local o = options or {}
+    local colors = palette(o.palette)
+    local connections, tweens = {}, {}
+    local closed, finishing = false, false
+    local fallbackTimer, fadeTimer
+    local duration = math.clamp(tonumber(o.fadeSeconds) or 0.18, 0, 0.5)
+    local timeout = math.clamp(tonumber(o.timeoutSeconds) or 5, 0.5, 15)
+    local baseZ = tonumber(o.zIndex) or 500
+    -- A real, already-resolved host asset. This module never finds or downloads a logo.
+    local logoImage = type(o.logoImage) == "string" and o.logoImage ~= "" and o.logoImage or nil
+    local cardWidth = (logoImage or o.paint) and 376 or 330
+    local textLeft = (logoImage or o.paint) and 134 or 20
+
+    local card = make("Frame", {
+        Name = "KittyHubSplash", Size = UDim2.fromOffset(cardWidth, 152),
+        AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+        BackgroundColor3 = colors.background, BorderSizePixel = 0,
+        Active = false, ZIndex = baseZ,
+    }, screen)
+    card:SetAttribute("KittyInternal", true)
+    make("UICorner",{CornerRadius=UDim.new(0,12)},card)
+    local scale = make("UIScale", { Scale = 1 }, card)
+    local border = make("UIStroke", {
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        Thickness = 1, Color = colors.border,
+    }, card)
+    local logo
+    if logoImage or o.paint then
+        logo = make("ImageLabel", {
+            Name = "KittyLogo", Image = logoImage or "", ScaleType = Enum.ScaleType.Fit,
+            Position = UDim2.fromOffset(10, 8), Size = UDim2.fromOffset(112, 112),
+            BackgroundTransparency = 1, BorderSizePixel = 0,
+            Active = false, ZIndex = baseZ + 1,
+        }, card)
+        if o.paint then o.paint(logo) end
+    end
+    local title = label(card, "KittyHub", {
+        Position = UDim2.fromOffset(textLeft, 30), Size = UDim2.fromOffset(cardWidth-textLeft-12, 42),
+        Font = Enum.Font.GothamBold, TextSize = 30, TextColor3 = colors.text,
+        ZIndex = baseZ + 1,
+    })
+    local subtitle = label(card, o.subtitle or "Moveset & Export", {
+        Position = UDim2.fromOffset(textLeft, 74), Size = UDim2.fromOffset(cardWidth-textLeft-12, 24),
+        TextSize = 14, TextColor3 = colors.text, ZIndex = baseZ + 1,
+    })
+    local status = label(card, o.status or "Inicializando interface...", {
+        Position = UDim2.fromOffset(20, 116), Size = UDim2.fromOffset(cardWidth - 112, 22),
+        TextSize = 11, TextColor3 = colors.muted, ZIndex = baseZ + 1,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    })
+    local version = label(card, tostring(o.version or ""), {
+        Position = UDim2.fromOffset(cardWidth-96, 119), Size = UDim2.fromOffset(76, 16),
+        TextSize = 10, TextColor3 = colors.muted,
+        TextXAlignment = Enum.TextXAlignment.Right, ZIndex = baseZ + 1,
+    })
+
+    local api = { frame = card }
+    local function dispose(destroyCard)
+        if closed then return end
+        closed = true
+        mountedSplashes[screen] = nil
+        disconnect(connections)
+        cancelTimer(fallbackTimer)
+        cancelTimer(fadeTimer)
+        for _, tween in ipairs(tweens) do tween:Cancel() end
+        table.clear(tweens)
+        if destroyCard then card:Destroy() end
+    end
+    local function fit()
+        if closed then return end
+        local size = screen.AbsoluteSize
+        if size.X <= 0 or size.Y <= 0 then return end
+        scale.Scale = math.min(1, math.max(1, size.X - 32) / cardWidth, math.max(1, size.Y - 32) / 152)
+    end
+    function api:SetStatus(text)
+        if not closed and not finishing then status.Text = tostring(text) end
+    end
+    function api:Destroy()
+        dispose(true)
+    end
+    function api:Finish()
+        if closed or finishing then return end
+        finishing = true
+        cancelTimer(fallbackTimer)
+        fallbackTimer = nil
+        if duration == 0 then dispose(true); return end
+        local tweenService = o.tweenService or game:GetService("TweenService")
+        local function fade(object, target)
+            local tween = tweenService:Create(object, TweenInfo.new(duration), target)
+            tweens[#tweens + 1] = tween
+            tween:Play()
+        end
+        -- If a presentation effect is unavailable, remove the card immediately.
+        local ok = pcall(function()
+            fade(card, { BackgroundTransparency = 1 })
+            fade(border, { Transparency = 1 })
+            if logo then
+                fade(logo, { ImageTransparency = 1 })
+                for _,child in ipairs(logo:GetChildren()) do
+                    if child:IsA("Frame") then fade(child,{BackgroundTransparency=1}) end
+                end
+            end
+            for _, textLabel in ipairs({ title, subtitle, status, version }) do
+                fade(textLabel, { TextTransparency = 1 })
+            end
+        end)
+        if not ok then dispose(true); return end
+        fadeTimer = task.delay(duration, function() dispose(true) end)
+    end
+    mountedSplashes[screen] = api
+    connections[#connections + 1] = card.Destroying:Connect(function() dispose(false) end)
+    connections[#connections + 1] = screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+    fit()
+    fallbackTimer = task.delay(timeout, function() api:Finish() end)
+    return api
+end
+
+-- Reflows the existing Explorer. Every reference must be the original host control.
+-- No model is created, no content is cloned and no existing action is rebound.
+-- onOpen must call the existing openWorkspace function to preserve its behavior.
+function VisualShell.attachExplorer(refs, options)
+    local o = options or {}
+    local required = {
+        "panel", "scale", "title", "workspaceButton", "gameButton", "refreshButton",
+        "collapseButton", "searchBox", "searchButton", "clearButton", "helpLabel",
+        "tree", "details", "status", "copyPathButton",
+    }
+    for _, name in ipairs(required) do assert(refs[name], "Missing Explorer reference: " .. name) end
+    assert(type(o.onOpen) == "function", "attachExplorer requires the existing openWorkspace callback")
+    local panel = refs.panel
+    local screen = panel.Parent
+    assert(screen and screen:IsA("ScreenGui"), "The Explorer must remain directly under its host ScreenGui")
+    local existing = mountedDocks[panel]
+    if existing then return existing end
+
+    local colors = palette(o.palette)
+    local connections, originals, owned = {}, {}, {}
+    local closed = false
+    local width = math.clamp(tonumber(o.width) or 336, 300, 480)
+    local top = math.max(0, tonumber(o.topInset) or 58)
+    local bottom = math.max(0, tonumber(o.bottomInset) or 0)
+    local baseZ = panel.ZIndex
+    local rowHeight = 22
+    local logoImage = type(o.logoImage) == "string" and o.logoImage ~= "" and o.logoImage or nil
+
+    local function set(object, values)
+        local saved = originals[object]
+        if not saved then saved = {}; originals[object] = saved end
+        for key, value in pairs(values) do
+            if saved[key] == nil then saved[key] = object[key] end
+            object[key] = value
+        end
+    end
+    local function stroke(object)
+        local border = object:FindFirstChildOfClass("UIStroke")
+        if border then set(border, { Color = colors.border, Thickness = 1 }) end
+    end
+    local function control(object)
+        set(object, { BackgroundColor3 = colors.surface, TextColor3 = colors.text, TextSize = 11 })
+        stroke(object)
+    end
+    local tab, propertiesTitle, detailsView
+    local api = { rowHeight = rowHeight }
+    local function decorate()
+        tab = make("TextButton", {
+            Name = "KittyWorkspaceTab", Size = UDim2.fromOffset(28, logoImage and 148 or 124),
+            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0),
+            Text = "", BackgroundColor3 = colors.surface, BorderSizePixel = 0,
+            AutoButtonColor = true, Visible = not panel.Visible, ZIndex = baseZ,
+        }, screen)
+        owned[#owned + 1] = tab
+        tab:SetAttribute("KittyInternal", true)
+        label(tab, "<", {
+            Size = UDim2.new(1, 0, 0, 24), TextSize = 18,
+            TextColor3 = colors.text, TextXAlignment = Enum.TextXAlignment.Center,
+            ZIndex = baseZ + 1,
+        })
+        if logoImage then
+            make("ImageLabel", {
+                Name = "KittyLogo", Image = logoImage, ScaleType = Enum.ScaleType.Fit,
+                AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 27),
+                Size = UDim2.fromOffset(20, 20), BackgroundTransparency = 1,
+                BorderSizePixel = 0, Active = false, ZIndex = baseZ + 1,
+            }, tab)
+        end
+        label(tab, "WORKSPACE", {
+            AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0, logoImage and 98 or 74),
+            Size = UDim2.fromOffset(94, 18), Rotation = -90, TextSize = 10,
+            TextColor3 = colors.muted, TextXAlignment = Enum.TextXAlignment.Center,
+            ZIndex = baseZ + 1,
+        })
+        propertiesTitle = label(panel, "Properties", {
+            TextColor3 = colors.text, TextSize = 11, ZIndex = baseZ + 1,
+        })
+        owned[#owned + 1] = propertiesTitle
+        detailsView = make("ScrollingFrame", {
+            Name = "KittyPropertiesScroll", BackgroundColor3 = colors.surface,
+            BorderSizePixel = 0, ScrollBarThickness = 4, ScrollBarImageColor3 = colors.border,
+            ScrollingDirection = Enum.ScrollingDirection.Y, AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            CanvasSize = UDim2.fromOffset(0, 0), ClipsDescendants = true,
+        }, panel)
+        owned[#owned + 1] = detailsView
+        api.tab = tab
+    end
+
+    local function dispose(restore)
+        if closed then return end
+        closed = true
+        mountedDocks[panel] = nil
+        disconnect(connections)
+        -- Restore the host-owned Properties box before removing its scroll view.
+        if restore then
+            for object, values in pairs(originals) do
+                pcall(function()
+                    for key, value in pairs(values) do object[key] = value end
+                end)
+            end
+        end
+        table.clear(originals)
+        for _, object in ipairs(owned) do object:Destroy() end
+        table.clear(owned)
+    end
+
+    function api:Relayout()
+        if closed then return end
+        local viewport = screen.AbsoluteSize
+        if viewport.X <= 0 or viewport.Y <= 0 then return end
+        -- Keep the collapse button below the top bar on short screens as well.
+        local actualTop = math.min(top, math.max(0, viewport.Y - 172))
+        local actualBottom = math.min(bottom, math.max(0, viewport.Y - actualTop - 320))
+        local usableWidth = math.max(1, viewport.X - 8)
+        local usableHeight = math.max(1, viewport.Y - actualTop - actualBottom)
+        local scale = math.min(1, usableWidth / 300, usableHeight / 320)
+        local w = math.min(width, math.floor(usableWidth / scale + 0.001))
+        local h = math.floor(usableHeight / scale + 0.001)
+        set(refs.scale, { Scale = scale })
+        set(panel, {
+            AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, actualTop),
+            Size = UDim2.fromOffset(w, h), ClipsDescendants = true,
+        })
+        set(refs.title, { Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -44, 0, 26) })
+        set(refs.collapseButton, { Position = UDim2.new(1, -32, 0, 1), Size = UDim2.fromOffset(28, 24) })
+        local toolbarWidth = (w - 24) / 3
+        for index, button in ipairs({ refs.workspaceButton, refs.gameButton, refs.refreshButton }) do
+            set(button, { Position = UDim2.fromOffset(8 + (index - 1) * (toolbarWidth + 4), 30),
+                Size = UDim2.fromOffset(toolbarWidth, 26) })
+        end
+        set(refs.searchBox, { Position = UDim2.fromOffset(8, 60), Size = UDim2.new(1, -16, 0, 28) })
+        set(refs.searchButton, { Position = UDim2.fromOffset(8, 92), Size = UDim2.new(0.5, -10, 0, 24) })
+        set(refs.clearButton, { Position = UDim2.new(0.5, 2, 0, 92), Size = UDim2.new(0.5, -10, 0, 24) })
+        set(refs.helpLabel, { Position = UDim2.fromOffset(8, 120), Size = UDim2.new(1, -16, 0, 26) })
+        local treeTop, footer, heading, gap = 150, 68, 24, 4
+        local available = math.max(2, h - treeTop - footer - heading - gap)
+        local propertiesHeight = math.min(280, math.max(60, math.floor(available * 0.33)))
+        propertiesHeight = math.min(propertiesHeight, math.max(1, available - 40))
+        local treeHeight = math.max(1, available - propertiesHeight)
+        local propertiesY = treeTop + treeHeight + gap
+        set(refs.tree, { Position = UDim2.fromOffset(4, treeTop), Size = UDim2.new(1, -8, 0, treeHeight) })
+        propertiesTitle.Position = UDim2.fromOffset(8, propertiesY)
+        propertiesTitle.Size = UDim2.new(1, -16, 0, heading)
+        detailsView.Position = UDim2.fromOffset(8, propertiesY + heading)
+        detailsView.Size = UDim2.new(1, -16, 0, propertiesHeight)
+        set(refs.details, { Position = UDim2.fromOffset(4, 4),
+            Size = UDim2.new(1, -12, 0, math.max(1, propertiesHeight - 8)) })
+        set(refs.status, { Position = UDim2.new(0, 8, 1, -66), Size = UDim2.new(1, -16, 0, 30) })
+        set(refs.copyPathButton, { Position = UDim2.new(0, 8, 1, -32), Size = UDim2.new(1, -16, 0, 28) })
+    end
+
+    -- The host renderer uses these sizes while keeping toggle/select callbacks intact.
+    function api:RowGeometry(depth, index)
+        if closed then return nil end
+        local left = math.min(depth, 10) * 12
+        local y = (index - 1) * rowHeight
+        return {
+            expandPosition = UDim2.fromOffset(left, y),
+            expandSize = UDim2.fromOffset(20, rowHeight - 1),
+            selectPosition = UDim2.fromOffset(left + 22, y),
+            selectSize = UDim2.new(1, -left - 30, 0, rowHeight - 1),
+        }
+    end
+    function api:StyleRow(expandButton, selectButton, expanded)
+        if closed then return end
+        -- These transient rows belong to the host renderer. Do not retain references
+        -- across refreshes or snapshot them into the persistent layout rollback map.
+        for _, object in ipairs({ selectButton, expandButton }) do
+            object.BackgroundColor3 = colors.surface
+            object.BackgroundTransparency = 0.65
+            object.BorderSizePixel = 0
+            object.TextColor3 = colors.text
+            local border = object:FindFirstChildOfClass("UIStroke")
+            if border then border.Transparency = 1 end
+        end
+        if expandButton then
+            expandButton.Text = expanded and "▾" or "▸"
+            expandButton.BackgroundTransparency = 1
+        end
+    end
+    function api:IsAttached()
+        return not closed
+    end
+    function api:Destroy()
+        -- Explicit detach restores layout/styles and destroys only module-owned visuals.
+        dispose(true)
+    end
+
+    local ok, problem = pcall(function()
+        decorate()
+        set(panel, { BackgroundColor3 = colors.background })
+        stroke(panel)
+        set(refs.title, { Text = "Explorer", TextSize = 12, TextColor3 = colors.text })
+        for _, object in ipairs({ refs.workspaceButton, refs.gameButton, refs.refreshButton,
+            refs.collapseButton, refs.searchBox, refs.searchButton, refs.clearButton,
+            refs.details, refs.copyPathButton }) do control(object) end
+        set(refs.collapseButton, { Text = ">" })
+        set(refs.searchBox, { PlaceholderText = "Buscar por nome ou classe", PlaceholderColor3 = colors.muted })
+        set(refs.helpLabel, { TextSize = 10, TextColor3 = colors.muted, TextWrapped = true,
+            Text = "Use as setas para expandir e selecione um objeto para ver suas propriedades." })
+        set(refs.status, { TextSize = 10, TextColor3 = colors.muted, TextWrapped = true })
+        set(refs.tree, { BackgroundColor3 = colors.background, ScrollBarThickness = 4,
+            ScrollBarImageColor3 = colors.border })
+        set(refs.details, { TextSize = 11, AutomaticSize = Enum.AutomaticSize.Y, Parent = detailsView })
+        connections[#connections + 1] = refs.details:GetPropertyChangedSignal("Text"):Connect(function()
+            if not closed then detailsView.CanvasPosition = Vector2.new(0, 0) end
+        end)
+
+        connections[#connections + 1] = tab.Activated:Connect(function()
+            if not closed then o.onOpen() end
+        end)
+        connections[#connections + 1] = panel:GetPropertyChangedSignal("Visible"):Connect(function()
+            if not closed then tab.Visible = not panel.Visible end
+        end)
+        connections[#connections + 1] = screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            api:Relayout()
+        end)
+        connections[#connections + 1] = panel.Destroying:Connect(function() dispose(false) end)
+        connections[#connections + 1] = panel.AncestryChanged:Connect(function()
+            if not closed and panel.Parent ~= screen then dispose(true) end
+        end)
+        mountedDocks[panel] = api
+        api:Relayout()
+    end)
+    if not ok then
+        dispose(true)
+        error(problem, 0)
+    end
+    return api
+end
+
+return VisualShell
+end)()
+-- KITTY_UI_END KittyVisualShell
+-- KITTY_UI_BEGIN KittyBrand
+AnimationExport.visual.modules.brand=(function()
+-- Passive, local UI artwork. The same texture is shared by the shell and both drawers.
+-- Compiled from assets/kitty-mascot-preview.png at 96 x 94 RGBA8. No URL or file IO.
+local data = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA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AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+local Brand = {}
+function Brand.buffer()
+    local charset = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    local map = {}
+    for i=1,#charset do map[string.byte(charset,i)] = i-1 end
+    local buf = buffer.create(96*94*4)
+    local n = 0
+    for i=1,#data,4 do
+        local a,b,c,d = string.byte(data,i,i+3)
+        local a1,b1,c1,d1 = map[a],map[b],map[c],map[d]
+        buffer.writeu8(buf,n,a1*4+math.floor(b1/16))
+        buffer.writeu8(buf,n+1,b1%16*16+math.floor(c1/4))
+        buffer.writeu8(buf,n+2,c1%4*64+d1)
+        n=n+3
+    end
+    assert(n==buffer.len(buf))
+    return buf
+end
+-- A small cat mark is available even when dynamic images cannot be displayed.
+local function mark(label)
+    local fur=Color3.fromRGB(244,166,218)
+    local dark=Color3.fromRGB(37,27,42)
+    local function piece(x,y,w,h,angle,c,r)
+        local o=Instance.new("Frame")
+        o.AnchorPoint=Vector2.new(.5,.5)
+        o.Position=UDim2.fromScale(x,y)
+        o.Size=UDim2.fromScale(w,h)
+        o.Rotation=angle
+        o.BackgroundColor3=c
+        o.BorderSizePixel=0
+        o.Active=false
+        o.ZIndex=label.ZIndex
+        local corner=Instance.new("UICorner")
+        corner.CornerRadius=UDim.new(r,0)
+        corner.Parent=o
+        o.Parent=label
+    end
+    piece(.28,.34,.28,.32,-10,fur,.16)
+    piece(.71,.31,.26,.32,9,fur,.16)
+    piece(.50,.56,.82,.57,-4,fur,.48)
+    piece(.32,.54,.15,.06,8,dark,.45)
+    piece(.64,.51,.17,.06,-11,dark,.45)
+    piece(.47,.63,.075,.05,-5,dark,.5)
+end
+function Brand.new()
+    local image,content
+    local ok=pcall(function()
+        local size=Vector2.new(96,94)
+        image=game:GetService("AssetService"):CreateEditableImage({Size=size})
+        if not image then return end
+        image:WritePixelsBuffer(Vector2.new(0,0),size,Brand.buffer())
+        content=Content.fromObject(image)
+    end)
+    local function destroy()
+        if image then pcall(function() image:Destroy() end) end
+        image,content=nil,nil
+    end
+    if not ok then destroy() end
+    return {
+        paint=function(label)
+            if content and pcall(function() label.ImageContent=content end) then return end
+            mark(label)
+        end,
+        Destroy=destroy,
+    }
+end
+return Brand
+end)()
+-- KITTY_UI_END KittyBrand
+local TH = AnimationExport.visual.modules.lateral.GetTheme()
+do
+    local v=AnimationExport.visual
+    v.palette={background=TH.bg,surface=TH.panel,border=TH.line,text=TH.text,muted=TH.sub,accent=TH.accent}
+    v.brand=v.modules.brand.new()
+    function v.attach(name,builder)
+        local ok,adapter,problem=pcall(builder,v[name],{paint=v.brand.paint})
+        if ok and adapter then v.adapters[name]=adapter;return adapter end
+        warn("[Kitty] Interface clássica em "..name..". "..tostring(ok and problem or adapter))
+        return nil
+    end
+    function v.modal(screen,panel,width,height)
+        if not panel then return end
+        panel.AnchorPoint=Vector2.new(.5,.5)
+        panel.Active=true
+        local scale=Instance.new("UIScale")
+        scale.Parent=panel
+        local function fit()
+            local size=screen.AbsoluteSize
+            if size.X<1 or size.Y<1 then return end
+            scale.Scale=math.min(1,math.max(1,size.X-24)/width,math.max(1,size.Y-32)/height)
+            panel.Position=UDim2.fromScale(.5,.5)
+        end
+        AddConn(screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit))
+        AddConn(panel:GetPropertyChangedSignal("Visible"):Connect(function()if panel.Visible then fit() end end))
+        fit()
+    end
+    function v.dispose()
+        for _,key in ipairs({"workspace","export","main","splash"}) do
+            local a=v.adapters[key]
+            if a then pcall(function() a:Destroy() end) end
+        end
+        v.brand.Destroy()
+        table.clear(v.adapters)
+    end
+end
 local FONT = Enum.Font.GothamMedium
 local function mk(cls, props, parent)
     local o = Instance.new(cls); for k, v in pairs(props or {}) do o[k] = v end
@@ -5686,7 +6787,7 @@ local function textbox(parent, props, cb)
 end
 
 -- 3D preview: a cloned player rig in a ViewportFrame you can load any anim id onto, with scrub.
-local function makePreview(parent)
+local function makePreview(parent, hint)
     local holder = mk("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = TH.panel, BorderSizePixel = 0 }, parent)
     edge(holder, TH.line, 1)
     local cam = mk("Camera", { CFrame = CFrame.new(0, 3, -9) * CFrame.Angles(0, math.pi, 0) })
@@ -5696,6 +6797,8 @@ local function makePreview(parent)
     local barHolder = mk("Frame", { Size = UDim2.new(1, 0, 0, 14), Position = UDim2.new(0, 0, 1, -14), BackgroundColor3 = TH.card, BorderSizePixel = 0 }, holder)
     local fill = mk("Frame", { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = TH.accent, BackgroundTransparency = 0.35, BorderSizePixel = 0 }, barHolder)
 
+    local tip=label(holder,hint or "",{Size=UDim2.new(1,-12,1,-14),Position=UDim2.fromOffset(6,0),
+        TextSize=11,TextWrapped=true,TextColor3=TH.sub,TextXAlignment=Enum.TextXAlignment.Center,ZIndex=2})
     local rig, animator, track, curLen, curId, requestedId, sourceAnimation
     local generation = 0
     local sourceCharacter
@@ -5742,6 +6845,7 @@ local function makePreview(parent)
         if hrp then rig.PrimaryPart = hrp; hrp.Anchored = true end
         pcall(function() rig:PivotTo(CFrame.new(0, 0, 0)) end)
         rig.Parent = world
+        tip.Visible=false
         pcall(function()
             local size = rig:GetExtentsSize(); local center = rig:GetPivot().Position
             local dist = (math.max(size.X, size.Y, size.Z) / 2) / math.sin(math.rad(cam.FieldOfView / 2))
@@ -5813,10 +6917,19 @@ end
 local gui = mk("ScreenGui", { Name = "Kitty_MovesetStudio", ResetOnSpawn = false, IgnoreGuiInset = true,
     DisplayOrder = 999998, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
 gui:SetAttribute("KittyInternal",true)
-gui:SetAttribute("KittyRevision","5.8.4")
+gui:SetAttribute("KittyRevision","5.9.0")
 gui:SetAttribute("KittyAutoCapable",true)
 pcall(function() gui.Parent = guiParent() end)
 if not gui.Parent then pcall(function() gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end) end
+
+do
+    local v=AnimationExport.visual
+    local ok,card=pcall(v.modules.shell.mountSplash,gui,{
+        palette=v.palette,paint=v.brand.paint,version="v"..AnimationExport.version,
+        subtitle="Moveset & Export",status="Preparando os painéis…",fadeSeconds=.25,
+    })
+    if ok then v.adapters.splash=card else warn("[Kitty] Abertura indisponível. "..tostring(card)) end
+end
 
 local W, H = 920, 600
 local root = mk("Frame", { Name = "Editor", Size = UDim2.fromOffset(W, H), Position = UDim2.new(0.5, -W/2, 0.5, -H/2),
@@ -5826,20 +6939,20 @@ edge(root, TH.accent, 2)
 -- top bar
 local bar = mk("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = TH.panel, BorderSizePixel = 0 }, root)
 edge(bar, TH.line, 1)
-label(bar, "KITTY MOVESET 5.8.4", { Size = UDim2.new(0, 240, 1, 0), Position = UDim2.fromOffset(10, 0), TextSize = 13 })
-local enableBtn = button(bar, masterEnabled and "ENABLED" or "DISABLED",
+AnimationExport.visual.main.title=label(bar, "Moveset & Export  ·  v5.9.0", { Size = UDim2.new(0, 240, 1, 0), Position = UDim2.fromOffset(10, 0), TextSize = 13 })
+local enableBtn = button(bar, masterEnabled and "ATIVADO" or "DESATIVADO",
     { Size = UDim2.fromOffset(78, 22), Position = UDim2.fromOffset(250, 4),
       BackgroundColor3 = masterEnabled and TH.green or TH.card, TextColor3 = masterEnabled and TH.bg or TH.text })
-local captureBtn = button(bar, "CAPTURE", { Size = UDim2.fromOffset(70, 22), Position = UDim2.fromOffset(334, 4) })
-button(bar, "SAVE", { Size = UDim2.fromOffset(48, 22), Position = UDim2.fromOffset(410, 4) }, function() saveDB() end)
+local captureBtn = button(bar, "CAPTURAR", { Size = UDim2.fromOffset(70, 22), Position = UDim2.fromOffset(334, 4) })
+AnimationExport.visual.main.saveButton=button(bar, "SALVAR", { Size = UDim2.fromOffset(48, 22), Position = UDim2.fromOffset(410, 4) }, function() saveDB() end)
 local exportBtn = button(bar, "EXPORT", { Size = UDim2.fromOffset(58, 22), Position = UDim2.fromOffset(462, 4) })
 local importBox = textbox(bar, { Size = UDim2.fromOffset(150, 22), Position = UDim2.fromOffset(524, 4), PlaceholderText = "paste GMS:...", Text = "" })
-local importBtn = button(bar, "IMPORT", { Size = UDim2.fromOffset(58, 22), Position = UDim2.fromOffset(678, 4) })
-local customAtkBtn = button(bar, "CUSTOM ATK", { Size = UDim2.fromOffset(88, 22), Position = UDim2.fromOffset(742, 4), TextColor3 = TH.accent })
-button(bar,"AUTO",{Size=UDim2.fromOffset(48,22),Position=UDim2.fromOffset(836,4),TextColor3=TH.green},function()
+local importBtn = button(bar, "IMPORTAR", { Size = UDim2.fromOffset(58, 22), Position = UDim2.fromOffset(678, 4) })
+local customAtkBtn = button(bar, "ATAQUES", { Size = UDim2.fromOffset(88, 22), Position = UDim2.fromOffset(742, 4), TextColor3 = TH.accent })
+AnimationExport.visual.main.autoShortcut=button(bar,"AUTO",{Size=UDim2.fromOffset(48,22),Position=UDim2.fromOffset(836,4),TextColor3=TH.green},function()
     if AnimationExport.open then AnimationExport.open() end
 end)
-button(bar, "X", { Size = UDim2.fromOffset(24, 22), Position = UDim2.new(1, -30, 0, 4), TextColor3 = TH.red }, function() root.Visible = false end)
+AnimationExport.visual.main.closeButton=button(bar, "X", { Size = UDim2.fromOffset(24, 22), Position = UDim2.new(1, -30, 0, 4), TextColor3 = TH.red }, function() root.Visible = false end)
 do
     local dragging, ds, sp
     bar.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = true; ds = i.Position; sp = root.Position end end)
@@ -5847,7 +6960,13 @@ do
     AddConn(UserInputService.InputChanged:Connect(function(i)
         if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then
             local d = i.Position - ds
-            root.Position = UDim2.new(sp.X.Scale, sp.X.Offset + d.X, sp.Y.Scale, sp.Y.Offset + d.Y)
+            if AnimationExport.visual.adapters.main then
+                local size=gui.AbsoluteSize
+                root.Position=UDim2.fromOffset(math.clamp(sp.X.Offset+d.X,0,math.max(0,size.X-root.AbsoluteSize.X-32)),
+                    math.clamp(sp.Y.Offset+d.Y,0,math.max(0,size.Y-root.AbsoluteSize.Y)))
+            else
+                root.Position = UDim2.new(sp.X.Scale, sp.X.Offset + d.X, sp.Y.Scale, sp.Y.Offset + d.Y)
+            end
         end
     end))
 end
@@ -5857,6 +6976,7 @@ do
     local panel=mk("Frame",{Name="KittyDiagnostics",Size=UDim2.fromOffset(690,430),
         AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundColor3=TH.bg,
         BorderSizePixel=0,Visible=false,ZIndex=400},gui)
+    AnimationExport.visual.diagnostics=panel
     edge(panel,TH.accent,2)
     label(panel,"KITTY | COMPATIBILIDADE DO JOGO",{Position=UDim2.fromOffset(14,12),Size=UDim2.fromOffset(620,24),TextSize=15,ZIndex=401})
     local report=mk("TextBox",{Name="KittyDiagnosticsText",Position=UDim2.fromOffset(14,45),Size=UDim2.new(1,-28,1,-99),
@@ -5879,7 +6999,7 @@ do
         for _,warning in ipairs(paletteSummary.warnings)do lines[#lines+1]="AVISO: "..tostring(warning)end
         report.Text=table.concat(lines,"\n")
     end
-    button(bar,"INFO",{Size=UDim2.fromOffset(48,22),Position=UDim2.fromOffset(836,4),TextSize=10,TextColor3=TH.green},function()
+    AnimationExport.visual.main.infoButton=button(bar,"INFO",{Size=UDim2.fromOffset(48,22),Position=UDim2.fromOffset(836,4),TextSize=10,TextColor3=TH.green},function()
         update();panel.Visible=true
     end)
     button(panel,"ATUALIZAR",{Size=UDim2.fromOffset(130,28),Position=UDim2.new(0,14,1,-40),ZIndex=401},update)
@@ -5900,11 +7020,11 @@ local candidateId = nil      -- palette id in the right preview
 local body = mk("Frame", { Size = UDim2.new(1, -16, 1, -40), Position = UDim2.fromOffset(8, 36), BackgroundTransparency = 1 }, root)
 
 -- SLOTS list (left) + capture style-tag + clear
-label(body, "YOUR MOVES", { Size = UDim2.fromOffset(120, 16), Position = UDim2.fromOffset(0, 0), TextSize = 11, TextColor3 = TH.sub })
-local restoreBtn = button(body, "RESTORE", { Size = UDim2.fromOffset(54, 16), Position = UDim2.fromOffset(126, 0), TextSize = 9, TextColor3 = TH.green })
+AnimationExport.visual.main.movesTitle=label(body, "Movimentos", { Size = UDim2.fromOffset(120, 16), Position = UDim2.fromOffset(0, 0), TextSize = 11, TextColor3 = TH.sub })
+local restoreBtn = button(body, "RESTAURAR", { Size = UDim2.fromOffset(54, 16), Position = UDim2.fromOffset(126, 0), TextSize = 9, TextColor3 = TH.green })
 local styleField = textbox(body, { Size = UDim2.fromOffset(120, 18), Position = UDim2.fromOffset(0, 18),
-    PlaceholderText = "style tag for captures", Text = currentStyle, TextSize = 11 })
-local clearSlotsBtn = button(body, "CLR", { Size = UDim2.fromOffset(54, 18), Position = UDim2.fromOffset(126, 18), TextSize = 10, TextColor3 = TH.red })
+    PlaceholderText = "Estilo das capturas", Text = currentStyle, TextSize = 11 })
+local clearSlotsBtn = button(body, "Limpar", { Size = UDim2.fromOffset(54, 18), Position = UDim2.fromOffset(126, 18), TextSize = 10, TextColor3 = TH.red })
 local slotScroll = mk("ScrollingFrame", { Size = UDim2.fromOffset(180, 268), Position = UDim2.fromOffset(0, 40),
     BackgroundColor3 = TH.panel, BorderSizePixel = 0, ScrollBarThickness = 5, ScrollBarImageColor3 = TH.line,
     CanvasSize = UDim2.new(0, 0, 0, 0) }, body)
@@ -5916,24 +7036,24 @@ end)
 mk("UIPadding", { PaddingTop = UDim.new(0, 2), PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 2) }, slotScroll)
 
 -- previews (current | candidate)
-label(body, "CURRENT REPLACEMENT", { Size = UDim2.fromOffset(220, 16), Position = UDim2.fromOffset(190, 0), TextSize = 11, TextColor3 = TH.sub })
+AnimationExport.visual.main.currentTitle=label(body, "Substituição atual", { Size = UDim2.fromOffset(220, 16), Position = UDim2.fromOffset(190, 0), TextSize = 11, TextColor3 = TH.sub })
 local curFrame = mk("Frame", { Size = UDim2.fromOffset(220, 230), Position = UDim2.fromOffset(190, 18), BackgroundTransparency = 1 }, body)
-local curPreview = makePreview(curFrame)
-label(body, "CANDIDATE", { Size = UDim2.fromOffset(220, 16), Position = UDim2.fromOffset(418, 0), TextSize = 11, TextColor3 = TH.sub })
+local curPreview = makePreview(curFrame,"Selecione um movimento")
+AnimationExport.visual.main.candidateTitle=label(body, "Candidata", { Size = UDim2.fromOffset(220, 16), Position = UDim2.fromOffset(418, 0), TextSize = 11, TextColor3 = TH.sub })
 local candFrame = mk("Frame", { Size = UDim2.fromOffset(220, 230), Position = UDim2.fromOffset(418, 18), BackgroundTransparency = 1 }, body)
-local candPreview = makePreview(candFrame)
+local candPreview = makePreview(candFrame,"Escolha na paleta")
 
-local applyBtn = button(body, "APPLY  (candidate -> slot)", { Size = UDim2.fromOffset(280, 26), Position = UDim2.fromOffset(190, 254), TextColor3 = TH.green })
-local revertBtn = button(body, "REVERT SLOT", { Size = UDim2.fromOffset(160, 26), Position = UDim2.fromOffset(478, 254), TextColor3 = TH.red })
+local applyBtn = button(body, "APLICAR", { Size = UDim2.fromOffset(280, 26), Position = UDim2.fromOffset(190, 254), TextColor3 = TH.green })
+local revertBtn = button(body, "REVERTER SLOT", { Size = UDim2.fromOffset(160, 26), Position = UDim2.fromOffset(478, 254), TextColor3 = TH.red })
 
 -- PALETTE (right)
-label(body, "PALETA DE ANIMAÇÕES", { Size = UDim2.fromOffset(151, 16), Position = UDim2.fromOffset(648, 0), TextSize = 11, TextColor3 = TH.sub })
-button(body,"SALVAR IDs",{Size=UDim2.fromOffset(90,16),Position=UDim2.fromOffset(808,0),TextSize=10},function()
+AnimationExport.visual.main.paletteTitle=label(body, "Paleta de animações", { Size = UDim2.fromOffset(151, 16), Position = UDim2.fromOffset(648, 0), TextSize = 11, TextColor3 = TH.sub })
+AnimationExport.visual.main.saveIdsButton=button(body,"SALVAR IDs",{Size=UDim2.fromOffset(90,16),Position=UDim2.fromOffset(808,0),TextSize=10},function()
     AnimationExport.exportPalette()
 end)
-local searchBox = textbox(body, { Size = UDim2.fromOffset(105, 22), Position = UDim2.fromOffset(648, 18), PlaceholderText = "search anims..." })
-local refreshBtn = button(body, "REFRESH", { Size = UDim2.fromOffset(48, 22), Position = UDim2.fromOffset(755, 18), TextSize = 9, TextColor3 = TH.accent })
-local filterBtn = button(body, "FILTER: ALL", { Size = UDim2.fromOffset(92, 22), Position = UDim2.fromOffset(806, 18), TextSize = 10 })
+local searchBox = textbox(body, { Size = UDim2.fromOffset(105, 22), Position = UDim2.fromOffset(648, 18), PlaceholderText = "Buscar animação…" })
+local refreshBtn = button(body, "Atualizar", { Size = UDim2.fromOffset(48, 22), Position = UDim2.fromOffset(755, 18), TextSize = 9, TextColor3 = TH.accent })
+local filterBtn = button(body, "Filtro · Todos", { Size = UDim2.fromOffset(92, 22), Position = UDim2.fromOffset(806, 18), TextSize = 10 })
 
 local filterPopup = mk("Frame", { Size = UDim2.fromOffset(92, 160), Position = UDim2.fromOffset(806, 42), BackgroundColor3 = TH.panel, BorderSizePixel = 0, Visible = false, ZIndex = 100 }, body)
 edge(filterPopup, TH.line, 1)
@@ -5953,7 +7073,7 @@ local function rebuildFilterOptions()
         button(popScroll, grp:upper(), { Size = UDim2.new(1, -4, 0, 20), LayoutOrder = idx,
             BackgroundColor3 = isSel and TH.accent or TH.card, TextColor3 = isSel and TH.bg or TH.text, TextSize = 9 }, function()
             palFilter = grp
-            filterBtn.Text = "FILTER: " .. grp:upper()
+            filterBtn.Text = "Filtro · " .. (grp=="All" and "Todos" or grp)
             filterPopup.Visible = false
             rebuildFilterOptions()
             renderPalette(true)
@@ -5982,7 +7102,7 @@ mk("UIPadding", { PaddingTop = UDim.new(0, 2), PaddingLeft = UDim.new(0, 2), Pad
 -- each property is a draggable bar (impulse = marker, window = span). A scrubhead follows the
 -- current-replacement preview so you can see exactly where each property lands in the anim.
 -- =====================================================================
-label(body, "PROPERTIES  (selected move)", { Size = UDim2.fromOffset(320, 16), Position = UDim2.fromOffset(0, 330), TextSize = 11, TextColor3 = TH.sub })
+AnimationExport.visual.main.propertiesTitle=label(body, "Propriedades do movimento", { Size = UDim2.fromOffset(320, 16), Position = UDim2.fromOffset(0, 330), TextSize = 11, TextColor3 = TH.sub })
 local propPanel = mk("Frame", { Size = UDim2.new(1, 0, 0, 200), Position = UDim2.fromOffset(0, 346), BackgroundColor3 = TH.panel, BorderSizePixel = 0 }, body)
 edge(propPanel, TH.line, 1)
 
@@ -6045,6 +7165,8 @@ renderProps = function()
         if c:IsA("GuiObject") and c ~= propScrub and not (c:IsA("Frame") and c.Size.X.Offset == 1) then c:Destroy() end
     end
     local slot = selSlotObj()
+    local layout=AnimationExport.visual.adapters.main
+    if layout and layout:IsAttached() then layout:SetPropertyRows(slot and slot.props and #slot.props or 0) end
     propHint.Visible = not (slot and slot.props and #slot.props > 0)
     if not slot then return end
     slot.props = slot.props or {}
@@ -6158,6 +7280,8 @@ local function slotCurrentId(id)
 end
 local slotCatsCollapsed = {}
 local function renderSlots()
+    local layout=AnimationExport.visual.adapters.main
+    if layout and layout:IsAttached() then layout:SetEmpty(next(moveset)==nil) end
     for _, c in ipairs(slotScroll:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
     -- group by category; pin the player's equipped style anims to top
     local myBaseLabel = " " .. (myStyleName and ("(" .. myStyleName:upper() .. ")") or "")
@@ -6247,6 +7371,9 @@ renderPalette = (function()
         TextXAlignment = Enum.TextXAlignment.Center, TextSize = 10, TextColor3 = TH.sub,
     })
 
+    AnimationExport.visual.main.palettePrevious=previous
+    AnimationExport.visual.main.paletteNext=nextPage
+    AnimationExport.visual.main.paletteInfo=pageInfo
     local function matchesGroup(entry, group)
         return group == "All" or entry.group == group
             or (entry.groups ~= nil and table.find(entry.groups, group) ~= nil)
@@ -6382,7 +7509,7 @@ end
 enableBtn.MouseButton1Click:Connect(function()
     masterEnabled = not masterEnabled
     if not masterEnabled then stopReplacements()end
-    enableBtn.Text = masterEnabled and "ENABLED" or "DISABLED"
+    enableBtn.Text = masterEnabled and "ATIVADO" or "DESATIVADO"
     enableBtn.BackgroundColor3 = masterEnabled and TH.green or TH.card
     enableBtn.TextColor3 = masterEnabled and TH.bg or TH.text
     saveDB()
@@ -6392,16 +7519,16 @@ captureBtn.MouseButton1Click:Connect(function()
     local token = captureGeneration
     refreshMyStyle()
     captureArmed = true
-    captureBtn.Text = "DO MOVE.."; captureBtn.BackgroundColor3 = TH.accent
+    captureBtn.Text = "FAÇA O MOVIMENTO"; captureBtn.BackgroundColor3 = TH.accent
     captureCb = function(id)
-        captureBtn.Text = "CAPTURE"; captureBtn.BackgroundColor3 = TH.card
+        captureBtn.Text = "CAPTURAR"; captureBtn.BackgroundColor3 = TH.card
         selectedSlot = id; curPreview.load(slotCurrentId(id)); renderProps(); renderSlots()
         captureCb = nil
     end
     task.delay(10, function()
         if AnimationExport.alive and token == captureGeneration and captureArmed then
             captureArmed = false; captureCb = nil
-            captureBtn.Text = "CAPTURE"; captureBtn.BackgroundColor3 = TH.card
+            captureBtn.Text = "CAPTURAR"; captureBtn.BackgroundColor3 = TH.card
         end
     end)
 end)
@@ -6451,6 +7578,7 @@ end))
 -- =====================================================================
 local caRoot = mk("Frame", { Size = UDim2.fromOffset(500, 430), Position = UDim2.new(0.5, -250, 0.5, -215),
     BackgroundColor3 = TH.bg, BorderSizePixel = 0, Visible = false }, gui)
+caRoot.ZIndex=410
 edge(caRoot, TH.accent, 2)
 local caBar = mk("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = TH.panel, BorderSizePixel = 0 }, caRoot)
 edge(caBar, TH.line, 1)
@@ -6463,7 +7591,9 @@ do
     AddConn(UserInputService.InputChanged:Connect(function(i)
         if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then
             local d = i.Position - ds
-            caRoot.Position = UDim2.new(sp.X.Scale, sp.X.Offset + d.X, sp.Y.Scale, sp.Y.Offset + d.Y)
+            local size=gui.AbsoluteSize
+            local hx,hy=math.max(0,(size.X-caRoot.AbsoluteSize.X)/2),math.max(0,(size.Y-caRoot.AbsoluteSize.Y)/2)
+            caRoot.Position=UDim2.new(.5,math.clamp(sp.X.Offset+d.X,-hx,hx),.5,math.clamp(sp.Y.Offset+d.Y,-hy,hy))
         end
     end))
 end
@@ -6562,6 +7692,46 @@ caKeyBtn.MouseButton1Click:Connect(function()
 end)
 
 renderAtkList(); renderAtkEditor()
+
+-- KITTY_BIND_MAIN_BEGIN
+do
+    local m=AnimationExport.visual.main
+    m.root=root
+    m.bar=bar
+    m.body=body
+    m.enableButton=enableBtn
+    m.captureButton=captureBtn
+    m.exportButton=exportBtn
+    m.importBox=importBox
+    m.importButton=importBtn
+    m.customAttackButton=customAtkBtn
+    m.restoreButton=restoreBtn
+    m.styleField=styleField
+    m.clearSlotsButton=clearSlotsBtn
+    m.slotScroll=slotScroll
+    m.currentFrame=curFrame
+    m.candidateFrame=candFrame
+    m.applyButton=applyBtn
+    m.revertButton=revertBtn
+    m.searchBox=searchBox
+    m.refreshButton=refreshBtn
+    m.filterButton=filterBtn
+    m.filterPopup=filterPopup
+    m.paletteScroll=palScroll
+    m.propertiesPanel=propPanel
+end
+-- KITTY_BIND_MAIN_END
+do
+    local v=AnimationExport.visual
+    v.modal(gui,v.diagnostics,690,430)
+    v.modal(gui,caRoot,500,430)
+    local layout=v.attach("main",v.modules.lateral.attachMain)
+    if layout then
+        local slot=selSlotObj()
+        layout:SetEmpty(next(moveset)==nil)
+        layout:SetPropertyRows(slot and slot.props and #slot.props or 0)
+    end
+end
 
 -- =====================================================================
 -- OPEN BUTTON + KEYBIND + UNLOAD
@@ -11404,8 +12574,9 @@ function AnimationExport.createVfxMediaSession(folder,h)
             if type(h.onProgress)~="function"then return end
             local s=media.summary or {}
             h.onProgress({phase="media",processed=s.processed or 0,total=s.required or 0,
-                message=string.format("MIDIA %d/%d | %d imagens | %d malhas | %d cache | %d falhas",
-                    s.processed or 0,s.required or 0,s.imagesStored or 0,s.meshesStored or 0,s.reused or 0,s.failed or 0)})
+                message=string.format("MÍDIA %d/%d | %d imagens | %d malhas | %d OBJ | %d cache | %d falhas | %d pendentes%s",
+                    s.processed or 0,s.required or 0,s.imagesStored or 0,s.meshesStored or 0,s.derivedStored or 0,
+                    s.reused or 0,s.failed or 0,s.pending or 0,s.authenticationRequired and " | Autenticação necessária" or "")})
         end}
     if type(AnimationExport.convertVfxMesh)=="function"then deps.convertMesh=AnimationExport.convertVfxMesh end
     assert(type(AnimationExport.vfxMediaFactory)=="table","VFX media module unavailable")
@@ -13597,9 +14768,9 @@ local KittyWorkspaceBrowser = (function()
 end)()
 -- KITTY_TEST_END workspace_browser
 
--- UI is created on demand; opening it never starts AUTO or a native export.
+-- The collapsed Workspace tab mounts at startup. Tree reads begin on open.
 AnimationExport.openWorkspace = (function()
-    local panel,model,tree,details,status,searchBox,render,scale
+    local panel,model,tree,details,status,searchBox,render,scale,dock
     local generation=0
     local function formatReport(rows,report)
         return tostring(#rows).." objetos exibidos"..(report.searched and (" | "..report.searched.." examinados") or "")
@@ -13607,6 +14778,7 @@ AnimationExport.openWorkspace = (function()
             ..(report.unreadable>0 and (" | "..report.unreadable.." inacessiveis") or "")
     end
     local function resize()
+        if dock and dock:IsAttached() then dock:Relayout(); return end
         if not scale then return end
         local camera=Workspace.CurrentCamera
         if camera then
@@ -13643,30 +14815,30 @@ AnimationExport.openWorkspace = (function()
         panel:SetAttribute("KittyInternal",true)
         scale=mk("UIScale",{Scale=1},panel)
         edge(panel,TH.accent,2)
-        label(panel,"KITTY | EXPLORADOR DE OBJETOS",{Size=UDim2.fromOffset(390,28),Position=UDim2.fromOffset(16,10),TextSize=15})
-        button(panel,"WORKSPACE",{Size=UDim2.fromOffset(124,28),Position=UDim2.fromOffset(414,10),TextSize=11},function()
+        local title=label(panel,"KITTY | EXPLORADOR DE OBJETOS",{Size=UDim2.fromOffset(390,28),Position=UDim2.fromOffset(16,10),TextSize=15})
+        local workspaceButton=button(panel,"WORKSPACE",{Size=UDim2.fromOffset(124,28),Position=UDim2.fromOffset(414,10),TextSize=11},function()
             model:setRoot(Workspace);refresh();choose(Workspace)
         end)
-        button(panel,"JOGO",{Size=UDim2.fromOffset(76,28),Position=UDim2.fromOffset(546,10),TextSize=11},function()
+        local gameButton=button(panel,"JOGO",{Size=UDim2.fromOffset(76,28),Position=UDim2.fromOffset(546,10),TextSize=11},function()
             model:setRoot(game);refresh();choose(game)
         end)
-        button(panel,"ATUALIZAR",{Size=UDim2.fromOffset(126,28),Position=UDim2.fromOffset(630,10),TextSize=11},refresh)
-        button(panel,"X",{Size=UDim2.fromOffset(32,28),Position=UDim2.fromOffset(772,10),TextColor3=TH.red},function()
+        local refreshButton=button(panel,"ATUALIZAR",{Size=UDim2.fromOffset(126,28),Position=UDim2.fromOffset(630,10),TextSize=11},refresh)
+        local collapseButton=button(panel,"X",{Size=UDim2.fromOffset(32,28),Position=UDim2.fromOffset(772,10),TextColor3=TH.red},function()
             generation+=1;panel.Visible=false
         end)
         searchBox=textbox(panel,{Size=UDim2.fromOffset(582,30),Position=UDim2.fromOffset(16,48),
             Text="",PlaceholderText="Buscar nome ou classe: Roland, ParticleEmitter, Sound, MeshPart...",TextSize=11})
-        button(panel,"BUSCAR",{Size=UDim2.fromOffset(100,30),Position=UDim2.fromOffset(606,48),TextSize=11},search)
-        button(panel,"LIMPAR",{Size=UDim2.fromOffset(90,30),Position=UDim2.fromOffset(714,48),TextSize=11},refresh)
+        local searchButton=button(panel,"BUSCAR",{Size=UDim2.fromOffset(100,30),Position=UDim2.fromOffset(606,48),TextSize=11},search)
+        local clearButton=button(panel,"LIMPAR",{Size=UDim2.fromOffset(90,30),Position=UDim2.fromOffset(714,48),TextSize=11},refresh)
         AddConn(searchBox.FocusLost:Connect(function(enter)if enter then search()end end))
-        label(panel,"Objetos recebidos pelo cliente | selecione para consultar; use + para expandir.",
+        local helpLabel=label(panel,"Objetos recebidos pelo cliente | selecione para consultar; use + para expandir.",
             {Size=UDim2.fromOffset(788,24),Position=UDim2.fromOffset(16,82),TextSize=11,TextColor3=TH.sub})
         tree=mk("ScrollingFrame",{Name="Hierarchy",Size=UDim2.fromOffset(334,420),Position=UDim2.fromOffset(16,110),
             BackgroundColor3=TH.card,BorderSizePixel=0,ScrollBarThickness=6,CanvasSize=UDim2.fromOffset(0,0)},panel)
         details=textbox(panel,{Name="Properties",Size=UDim2.fromOffset(446,420),Position=UDim2.fromOffset(358,110),
             Text="Selecione um objeto.",MultiLine=true,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,TextSize=11,TextEditable=false})
         status=label(panel,"",{Size=UDim2.fromOffset(596,36),Position=UDim2.fromOffset(16,538),TextSize=11,TextWrapped=true,TextColor3=TH.sub})
-        button(panel,"COPIAR CAMINHO",{Size=UDim2.fromOffset(184,30),Position=UDim2.fromOffset(620,542),TextSize=11},function()
+        local copyPathButton=button(panel,"COPIAR CAMINHO",{Size=UDim2.fromOffset(184,30),Position=UDim2.fromOffset(620,542),TextSize=11},function()
             if not model.selected then status.Text="Selecione um objeto primeiro.";return end
             local path=model:path(model.selected)
             if type(setclipboard)=="function" then
@@ -13679,22 +14851,56 @@ AnimationExport.openWorkspace = (function()
         end})
         render=function(rows,report)
             for _,child in ipairs(tree:GetChildren()) do child:Destroy() end
+            local attached=dock and dock:IsAttached()
+            local rowHeight=attached and dock.rowHeight or 25
             for index,row in ipairs(rows) do
+                local geometry=attached and dock:RowGeometry(row.depth,index)
+                local expandButton
                 local left=math.min(row.depth,10)*12
-                local y=(index-1)*25
+                local y=(index-1)*rowHeight
                 if row.expandable and not row.searchResult then
-                    button(tree,row.expanded and "-" or "+",{Size=UDim2.fromOffset(22,23),Position=UDim2.fromOffset(left,y),TextSize=13},function()
+                    expandButton=button(tree,row.expanded and "-" or "+",{
+                        Size=geometry and geometry.expandSize or UDim2.fromOffset(22,23),
+                        Position=geometry and geometry.expandPosition or UDim2.fromOffset(left,y),TextSize=13},function()
                         model:toggle(row.object);local nextRows,nextReport=model:rows();render(nextRows,nextReport)
                     end)
                 end
-                button(tree,row.name.."  ["..row.className.."]",{Size=UDim2.fromOffset(302-left,23),
-                    Position=UDim2.fromOffset(left+24,y),TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,
+                local selectButton=button(tree,row.name.."  ["..row.className.."]",{
+                    Size=geometry and geometry.selectSize or UDim2.fromOffset(302-left,23),
+                    Position=geometry and geometry.selectPosition or UDim2.fromOffset(left+24,y),TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,
                     TextTruncate=Enum.TextTruncate.AtEnd},function()choose(row.object)end)
+                if attached then dock:StyleRow(expandButton,selectButton,row.expanded) end
             end
-            tree.CanvasSize=UDim2.fromOffset(0,#rows*25)
+            tree.CanvasSize=UDim2.fromOffset(0,#rows*rowHeight)
             status.Text=formatReport(rows,report)
         end
+        local visual=AnimationExport.visual
+        if dock then dock:Destroy(); dock=nil end
+        if visual and visual.modules and visual.modules.shell and visual.adapters then
+            local ok,result=pcall(visual.modules.shell.attachExplorer,{
+                panel=panel,scale=scale,title=title,workspaceButton=workspaceButton,
+                gameButton=gameButton,refreshButton=refreshButton,collapseButton=collapseButton,
+                searchBox=searchBox,searchButton=searchButton,clearButton=clearButton,
+                helpLabel=helpLabel,tree=tree,details=details,status=status,copyPathButton=copyPathButton,
+            },{
+                palette=visual.palette,
+                logoImage=visual.logoImage,width=336,topInset=58,
+                onOpen=function() AnimationExport.openWorkspace() end,
+            })
+            if ok then dock=result else warn("[Kitty] Workspace em modo clássico. "..tostring(result)) end
+            visual.adapters.workspace=dock
+        end
         resize()
+    end
+    -- Build the collapsed controls once. The model constructor only initializes
+    -- state. The first call to refresh() and the first tree read stay on open.
+    if AnimationExport.visual and AnimationExport.visual.modules and AnimationExport.visual.modules.shell then
+        local ok,problem=pcall(create)
+        if not ok then
+            if dock then dock:Destroy(); dock=nil end
+            if panel then panel:Destroy(); panel=nil end
+            warn("[Kitty] Aba Workspace indisponível. "..tostring(problem))
+        end
     end
     return function()
         if not AnimationExport.alive then return end
@@ -13722,6 +14928,8 @@ do
         edge(dialog, TH.accent, 2)
         local exportScale=mk("UIScale",{Scale=1},dialog)
         local function fitExportDialog()
+            local adapter=AnimationExport.visual.adapters.export
+            if adapter and adapter:IsAttached() then adapter:Relayout();return end
             local camera=Workspace.CurrentCamera
             if camera then
                 local viewport=camera.ViewportSize
@@ -13731,10 +14939,10 @@ do
         fitExportDialog()
         if Workspace.CurrentCamera then AddConn(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fitExportDialog)) end
         AddConn(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(fitExportDialog))
-        label(dialog, "KITTY EXPORT | V5.8.4", {
+        AnimationExport.visual.export.title=label(dialog, "Export  ·  v5.9.0", {
             Size = UDim2.fromOffset(220,26), Position = UDim2.fromOffset(16, 10), TextSize = 15,
         })
-        button(dialog, "X", { Size = UDim2.fromOffset(28, 24), Position = UDim2.new(1, -40, 0, 10), TextColor3 = TH.red }, function()
+        AnimationExport.visual.export.closeButton=button(dialog, "X", { Size = UDim2.fromOffset(28, 24), Position = UDim2.new(1, -40, 0, 10), TextColor3 = TH.red }, function()
             dialog.Visible = false
         end)
         local avScopeButton
@@ -13790,7 +14998,7 @@ do
         local configButton = button(dialog, "EXPORTAR CONFIG", {
             Size = UDim2.fromOffset(222, 32), Position = UDim2.fromOffset(502, 128),
         })
-        label(dialog, "VFX e ALL salvam configuracoes e tentam obter texturas/malhas em assets, com vinculos em media_manifest.json. SFX/PCD controlam os lotes manuais; AV vale para manual e AUTO.", {
+        AnimationExport.visual.export.helpLabel=label(dialog, "VFX e ALL salvam configuracoes e tentam obter texturas/malhas em assets, com vinculos em media_manifest.json. SFX/PCD controlam os lotes manuais; AV vale para manual e AUTO.", {
             Size = UDim2.new(1, -32, 0, 42), Position = UDim2.fromOffset(16, 160),
             TextSize = 11, TextColor3 = TH.sub, TextWrapped = true,
         })
@@ -13835,7 +15043,7 @@ do
         for _, old in pairs(sourceButtons) do old.Visible = false end
         for _, old in ipairs({capturedButton,configButton,copyButton,cancelButton,
             audioHelpButton,copyAnimationsButton,copyAudioButton}) do old.Visible = false end
-        label(dialog,"Copiar resultado: clique no texto, Ctrl+A / Ctrl+C.",{
+        AnimationExport.visual.export.copyHint=label(dialog,"Copiar resultado: clique no texto, Ctrl+A / Ctrl+C.",{
             Size=UDim2.fromOffset(390,30),Position=UDim2.fromOffset(16,546),
             TextSize=11,TextColor3=TH.sub,
         })
@@ -13869,10 +15077,10 @@ do
         local autoStop=button(dialog,"PARAR AUTO",{Size=UDim2.fromOffset(116,32),Position=UDim2.fromOffset(184,590),TextColor3=TH.red})
         local autoState=label(dialog,"AUTO DESLIGADO | Clique AUTO: INICIAR para coletar.",{Size=UDim2.fromOffset(414,48),Position=UDim2.fromOffset(310,582),TextSize=11,TextWrapped=true,TextColor3=TH.sub})
         local placeButton=button(dialog,"SALVAR PLACE",{Size=UDim2.fromOffset(160,30),Position=UDim2.fromOffset(16,640),TextColor3=TH.green})
-        button(dialog,"EXPLORAR WORKSPACE",{Size=UDim2.fromOffset(220,30),Position=UDim2.fromOffset(184,640),TextSize=11},function()
+        AnimationExport.visual.export.workspaceButton=button(dialog,"EXPLORAR WORKSPACE",{Size=UDim2.fromOffset(220,30),Position=UDim2.fromOffset(184,640),TextSize=11},function()
             if E.openWorkspace then E.openWorkspace() end
         end)
-        button(dialog,"COPIAR PASTA",{Size=UDim2.fromOffset(308,30),Position=UDim2.fromOffset(416,640),TextSize=11},function()
+        AnimationExport.visual.export.folderButton=button(dialog,"COPIAR PASTA",{Size=UDim2.fromOffset(308,30),Position=UDim2.fromOffset(416,640),TextSize=11},function()
             local folder=E.lastOutputFolder or Kitty.storageRoot
             local copied=false
             if type(setclipboard)=="function" then local ok,value=pcall(setclipboard,folder);copied=ok and value~=false end
@@ -15833,7 +17041,7 @@ do
         capturedButton.MouseButton1Click:Connect(function() beginExport("captured") end)
         local historyRequest = 0
         if not Kitty.isStudioSession then
-            button(dialog, "HISTÓRICO DO AVATAR", {
+            AnimationExport.visual.export.historyButton=button(dialog, "HISTÓRICO DO AVATAR", {
                 Size=UDim2.fromOffset(174,24), Position=UDim2.new(1,-388,0,10), TextSize=11, Visible=false,
             }, function()
                 if E.busy then setStatus("Aguarde o lote atual para consultar o histórico.",true); return end
@@ -15939,7 +17147,7 @@ do
             if data.aimg then
                 aimgColor = Color3.fromRGB(tonumber(data.aimg:sub(1, 2), 16), tonumber(data.aimg:sub(3, 4), 16), tonumber(data.aimg:sub(5, 6), 16))
             end
-            enableBtn.Text = masterEnabled and "ENABLED" or "DISABLED"
+            enableBtn.Text = masterEnabled and "ATIVADO" or "DESATIVADO"
             enableBtn.BackgroundColor3 = masterEnabled and TH.green or TH.card
             enableBtn.TextColor3 = masterEnabled and TH.bg or TH.text
             saveDB(); renderSlots(); renderPalette(); renderProps(); renderAtkList(); renderAtkEditor()
@@ -15952,8 +17160,41 @@ do
         -- No AUTO runtime, queue restore, capture or export is started here.
         if E.alive then updateAutoControls() end
         -- KITTY_TEST_END auto_default_off
+        -- KITTY_BIND_EXPORT_BEGIN
+        do
+            local e=AnimationExport.visual.export
+            e.dialog=dialog
+            e.scale=exportScale
+            e.targets=targets
+            e.animationButton=allButton
+            e.vfxButton=vfxMainButton
+            e.audioButton=audioButton
+            e.modelButton=modelsMainButton
+            e.allButton=everythingButton
+            e.avScopeButton=avScopeButton
+            e.audioFilesButton=audioFilesButton
+            e.pcdButton=pcdButton
+            e.status=status
+            e.progress=progress
+            e.reportBox=reportBox
+            e.retryButton=retryButton
+            e.retryPanel=retryPanel
+            e.autoControl=autoControl
+            e.autoStop=autoStop
+            e.autoState=autoState
+            e.placeButton=placeButton
+            e.legacyHidden={sourceButtons.original,sourceButtons.preview,sourceButtons.candidate,sourceButtons.last,
+                capturedButton,configButton,copyButton,cancelButton,audioHelpButton,copyAnimationsButton,copyAudioButton}
+            if e.historyButton then table.insert(e.legacyHidden,e.historyButton) end
+        end
+        -- KITTY_BIND_EXPORT_END
+        E.visual.attach("export",E.visual.modules.lateral.attachExport)
     end
     mountAnimationExporter()
+    local splash=AnimationExport.visual.adapters.splash
+    if splash then
+        pcall(function() splash:SetStatus("Interface pronta");splash:Finish() end)
+    end
 end
 
 
@@ -15961,6 +17202,7 @@ do
     local function unload()
         if not AnimationExport.alive then return end
         KittyMediaAccess.clear()
+        if AnimationExport.visual then pcall(AnimationExport.visual.dispose) end
         if AnimationExport.auto then pcall(function()AnimationExport.auto:stop("interface_unloaded")end) end
         AnimationExport.cancel("Interface descarregada.")
         if AnimationExport.vfx then pcall(function()AnimationExport.vfx:destroy()end)end

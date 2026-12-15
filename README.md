@@ -1,4 +1,4 @@
-# Kitty Moveset 5.8.2
+# Kitty Moveset 5.8.3
 
 Exportação de animações, modelos, VFX, SFX e referências disponíveis ao cliente. A coleta automática é opcional e **começa desligada**. Este repositório distribui o runtime completo, o loader e os hashes da release.
 
@@ -8,19 +8,41 @@ Exportação de animações, modelos, VFX, SFX e referências disponíveis ao cl
 
 O aplicativo organiza arquivos já salvos. O plugin abre o Workspace em um painel à direita no modo de edição do Studio. Ambos funcionam de forma independente do runtime.
 
-## O que mudou na 5.8.2
+## O que mudou na 5.8.3
 
-Animações e SFX agora agrupam checkpoints para reduzir reescritas de relatórios. O serializador cede execução por orçamento de CPU. Os relatórios incluem tempos por etapa para distinguir espera pelo recurso, serialização e disco.
+O botão **VFX**, a etapa VFX de **ALL** e os bundles VFX do AUTO agora tentam salvar as imagens e malhas referenciadas pelos objetos capturados. Primeiro o runtime grava os snapshots; depois transfere a mídia. `media_manifest.json` associa cada arquivo a seu bundle, objeto e propriedade original.
 
-Nos VFX, foram corrigidas perdas de curvas com horários repetidos e de atributos binários. O snapshot inclui Configuration e quatro classes de efeitos de som. Bundles acima de 32 MiB podem usar partes verificadas. Candidatos contidos em grupos já selecionados deixam de consumir o limite de grupos duas vezes, e o resumo conta apenas os objetos efetivamente salvos.
+As imagens suportadas são conservadas como PNG, JPEG ou WebP estático. FileMesh reconhecido fica em `.mesh`; bytes de malha confirmados pela API mas sem formato reconhecido ficam em `.mesh.bin`. As versões 1.00, 1.01, 2.00, 3.00, 3.01, 4.00 e 4.01 também têm conversão para **OBJ estático**, quando passam as verificações. O bruto sempre acompanha o derivado; OBJ não conserva skinning, bones, cores de vértices ou LODs adicionais.
 
-Veja os resultados, as condições dos testes e os limites em [RELEASE_5_8_2.md](RELEASE_5_8_2.md). Não houve medição de velocidade dentro de Heroes Battlegrounds nesta validação.
+IDs repetidos usam um download por tipo/ID no lote. A fila de referências independentes do AUTO usa o mesmo cache dos bundles VFX. Um cache por experiência é relido e validado antes de reutilizar arquivos; a cópia final fica dentro do lote. Contadores separam arquivos obtidos, reutilizados, recusados e pendentes. Uma resposta 401 interrompe novas tentativas de mídia nessa sessão do Kitty, continuando a verificar o cache, em vez de repetir milhares de recusas.
+
+Também foi corrigida a perda de `rootKey` em snapshots que já haviam capturado a raiz antes de atingir um limite. O grupo continua marcado como parcial quando falta conteúdo.
+
+Detalhes e limites estão em [RELEASE_5_8_3.md](RELEASE_5_8_3.md). Não houve execução do runtime no Potassium/Roblox nem teste de importação visual no Studio nesta validação.
 
 ## Executar no Potassium
 
 ```lua
 loadstring(httpget("https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/main/loader.lua"))()
 ```
+
+### Acesso aos arquivos de textura e malha
+
+O Roblox exige autenticação para a maior parte das requisições externas de Asset Delivery. A sessão do jogo não é automaticamente uma chave Open Cloud. Se o resultado indicar `auth_required`, configure **localmente** uma chave sua com acesso **Asset Delivery / `legacy-asset:manage`**, usando a chamada única abaixo:
+
+```lua
+loadstring(httpget("https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/main/loader.lua"))({
+    mediaApiKey = "SUA_CHAVE_OPEN_CLOUD_AQUI"
+})
+```
+
+Ao fornecer uma chave em uma nova execução, o runtime recria a interface para aplicar a configuração. Termine ou cancele o lote atual antes dessa troca.
+
+Crie/gerencie a chave no [Creator Dashboard](https://create.roblox.com/dashboard/credentials) seguindo a [documentação de API keys](https://create.roblox.com/docs/cloud/auth/api-keys). O runtime recebe a chave por argumento, mantém uma cópia somente na sessão e não a coloca nos exports, cache ou relatórios. Não publique a chamada com a chave preenchida nem envie a chave pelo chat. Requisições construídas para a CDN não recebem esse cabeçalho; a resolução usa o endpoint oficial Open Cloud, cuja resposta fornece a URL de download.
+
+Sem chave, o runtime ainda exporta os snapshots e reutiliza mídia verificada, além de tentar os assets que aceitem acesso sem autenticação. Um 403/asset indisponível continua identificado como falha: autenticação não concede permissões que a conta não possui. A opção `mediaApiKey` desta release é para o resolvedor de imagens/malhas; o fluxo existente de SFX permanece independente.
+
+Referências: [anúncio e FAQ oficial do Asset Delivery](https://devforum.roblox.com/t/creator-action-required-new-asset-delivery-api-endpoints-for-community-tools/3574403?page=5) e [endpoints oficiais de assets](https://create.roblox.com/docs/cloud/reference/features/assets).
 
 Ao atualizar uma sessão que estava presa em uma gravação nativa, entre em uma nova sessão do Roblox antes de executar. Descarregar a interface antiga não demonstra que uma chamada externa anterior terminou.
 
@@ -76,9 +98,26 @@ Conserve manifestos, sidecars e partes junto dos arquivos principais. Animaçõe
 
 O [preparador atualizado](tools/kitty_prepare_exports.py), o [reassembler](tools/reassemble_gms.py) e o [atalho Windows](tools/Preparar_Exports.cmd) devem ficar juntos. Com Python instalado, arraste a pasta exportada para o atalho para gerar os JSONs reconstruídos. Essa etapa é necessária apenas para preparar arquivos divididos para importação, e não para iniciar o runtime. O preparador preserva os arquivos originais e os estados parciais.
 
+### Conteúdo de um lote VFX
+
+| Caminho dentro do lote | Conteúdo |
+| --- | --- |
+| `vfx_manifest.json` | Resultado dos snapshots, limites, erros e resumo da mídia |
+| `*.json` / `*.chunks.json` + partes | Objetos, propriedades, curvas, atributos e referências originais |
+| `media_manifest.json` | Relação bundle → objeto → propriedade → arquivo e estado real |
+| `assets/images/` | Imagens obtidas e verificadas |
+| `assets/meshes/` | Malhas brutas e OBJ derivados quando suportados |
+| `assets/records/` | Recibos individuais de arquivos para recuperação e integridade |
+
+Copie a pasta completa. O cache fica fora do lote, em `media_cache/v1/` dentro da pasta da experiência; nenhum lote depende dele depois de confirmar sua própria cópia. O cache representa os bytes de uma captura anterior do ID; não verifica se o autor publicou outra versão do asset. Para forçar uma aquisição atualizada, remova a pasta de cache correspondente antes de iniciar um novo lote.
+
+O manifesto de mídia é a fonte final dos estados. Um snapshot gravado antes do download ainda preserva o ID original e o vínculo `mediaKey`; consulte esse vínculo no manifesto para localizar o arquivo. `summary.complete` do manifesto de mídia significa que as imagens/malhas solicitadas foram armazenadas, não que o finisher foi reconstruído nem que todo bruto tem um OBJ utilizável. Conversões e omissões constam em `assets[].derivative`.
+
+Para montar no Studio, importe o OBJ suportado e as imagens, reaplique as propriedades do snapshot e use os vínculos de objeto/propriedade. O [Importer do Studio](https://create.roblox.com/docs/studio/importer) aceita OBJ; `.mesh` bruto não é entrada direta desse importador. WebP pode exigir conversão de imagem. O pacote Local/Studio existente não foi convertido em um remontador automático de materiais nesta release.
+
 ## Cópia local
 
-Salve `main.lua` como `Kitty/Kitty_Moveset_v5_8_2.lua` no workspace do Potassium e execute o loader, ou execute o main diretamente. Uma alteração no main invalida o pin SHA-256 distribuído.
+Salve `main.lua` como `Kitty/Kitty_Moveset_v5_8_3.lua` no workspace do Potassium e execute o loader, ou execute o main diretamente. Uma alteração no main invalida o pin SHA-256 distribuído.
 
 ## Validação e limites
 

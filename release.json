@@ -1,24 +1,24 @@
 {
   "format": "KITTY-RUNTIME-RELEASE",
-  "version": "5.8.2",
+  "version": "5.8.3",
   "releaseDate": "2026-12-15",
   "main": {
     "file": "main.lua",
-    "bytes": 1596482,
-    "sha256": "5e76125c1be3b85eb3f35955eb22c0019917cd6d4f92b7af3eb0241cf3dfd3c8"
+    "bytes": 1684207,
+    "sha256": "065c753658685299965d82323265e2529c70d1f3b841e4d343e6fe586c0245b4"
   },
   "loader": {
     "file": "loader.lua",
-    "bytes": 12513,
-    "sha256": "4a3c9c6f3a5c440309d71b4554879a64e53b1a7c194f40f703e43f825be496be"
+    "bytes": 13294,
+    "sha256": "534b304db873724d2f61adb8ca9812eacff096ad177f5d5fe60c8c9b37e07683"
   },
-  "mainUrl": "https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/7fc0efa717c213296bd604defdc29213f20f0ff3/main.lua",
+  "mainUrl": "https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/3c59d33de484dc7342c6b756ab83cd16a5012e25/main.lua",
   "robloxRuntimeTested": false,
   "autoStartsEnabled": false,
   "validation": {
-    "sourceSha256": "5e76125c1be3b85eb3f35955eb22c0019917cd6d4f92b7af3eb0241cf3dfd3c8",
-    "loaderSha256": "4a3c9c6f3a5c440309d71b4554879a64e53b1a7c194f40f703e43f825be496be",
-    "passedChecks": 25,
+    "sourceSha256": "065c753658685299965d82323265e2529c70d1f3b841e4d343e6fe586c0245b4",
+    "loaderSha256": "534b304db873724d2f61adb8ca9812eacff096ad177f5d5fe60c8c9b37e07683",
+    "passedChecks": 34,
     "failedChecks": 0,
     "fullProgramExecuted": false,
     "robloxRuntimeTested": false,
@@ -89,6 +89,51 @@
         "log": "vfx_python_reassembler.log"
       },
       {
+        "name": "vfx_partial_root",
+        "exitCode": 0,
+        "log": "vfx_partial_root.log"
+      },
+      {
+        "name": "media_resolver",
+        "exitCode": 0,
+        "log": "media_resolver.log"
+      },
+      {
+        "name": "media_coordinator",
+        "exitCode": 0,
+        "log": "media_coordinator.log"
+      },
+      {
+        "name": "media_access",
+        "exitCode": 0,
+        "log": "media_access.log"
+      },
+      {
+        "name": "mesh_fixtures",
+        "exitCode": 0,
+        "log": "mesh_fixtures.log"
+      },
+      {
+        "name": "mesh_obj",
+        "exitCode": 0,
+        "log": "mesh_obj.log"
+      },
+      {
+        "name": "mesh_independent_reader",
+        "exitCode": 0,
+        "log": "mesh_independent_reader.log"
+      },
+      {
+        "name": "vfx_media_integration",
+        "exitCode": 0,
+        "log": "vfx_media_integration.log"
+      },
+      {
+        "name": "vfx_auto_integration",
+        "exitCode": 0,
+        "log": "vfx_auto_integration.log"
+      },
+      {
         "name": "legacy_vfx_extract",
         "exitCode": 0,
         "log": "legacy_vfx_extract.log"
@@ -148,19 +193,16 @@
         "exitCode": 0,
         "log": "loader.log"
       }
-    ],
-    "toolchain": {
-      "luau": "0.750",
-      "lune": "lune 0.11.0"
-    }
+    ]
   },
   "changes": [
-    "animation JSON uses CPU-budgeted yields and periodic verified report checkpoints",
-    "audio reports use bounded checkpoint cadence and explicit timing metrics",
-    "VFX preserves repeated-time sequence keypoints and binary attribute bytes",
-    "VFX includes Configuration and four existing SoundEffect schemas",
-    "large VFX bundles use verified GMS-VFX-CHUNKED parts",
-    "VFX accounting counts stored groups and nodes independently of diagnostics",
-    "covered VFX roots do not consume the distinct-group budget twice"
+    "VFX manual, ALL and automatic bundles acquire verified image and mesh files after snapshots",
+    "per-object and per-property media mappings preserve original references and report missing files",
+    "batch deduplication and verified per-experience cache keep exported batches self-contained",
+    "optional in-memory Open Cloud mediaApiKey and 401 circuit breaker avoid repeated unauthorized downloads",
+    "bounded static Decal XML resolves derived image references without executing asset code",
+    "recognized FileMesh raw bytes retained; supported v1-v4 layouts also export static OBJ with explicit omissions",
+    "partial VFX snapshots retain an already captured rootKey",
+    "manual controls preserved and AUTO remains initially off"
   ]
 }

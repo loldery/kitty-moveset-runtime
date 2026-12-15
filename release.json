@@ -1,35 +1,166 @@
 {
   "format": "KITTY-RUNTIME-RELEASE",
-  "version": "5.8.1",
-  "releaseDate": "2026-12-14",
+  "version": "5.8.2",
+  "releaseDate": "2026-12-15",
   "main": {
     "file": "main.lua",
-    "bytes": 1576869,
-    "sha256": "2e312f7b7ffd06b60342e8e32eee53c74bea8c9bbae05b4df87230f6eaa1d633"
+    "bytes": 1596482,
+    "sha256": "5e76125c1be3b85eb3f35955eb22c0019917cd6d4f92b7af3eb0241cf3dfd3c8"
   },
   "loader": {
     "file": "loader.lua",
     "bytes": 12513,
-    "sha256": "0e29e3d88e5f4e95d794971a0fb8e791962bc39fda5e4dee8391d0c516022dfc"
+    "sha256": "4a3c9c6f3a5c440309d71b4554879a64e53b1a7c194f40f703e43f825be496be"
   },
-  "mainUrl": "https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/df73d13dc0acb39cfec6db414c8a66d9a45777b2/main.lua",
+  "mainUrl": "https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/7fc0efa717c213296bd604defdc29213f20f0ff3/main.lua",
   "robloxRuntimeTested": false,
   "autoStartsEnabled": false,
   "validation": {
-    "mainCasesPassed": 245,
-    "loaderCasesPassed": 38,
-    "staticPreservationChecksPassed": 85,
-    "failedCases": 0,
-    "toolchain": "Luau 0.750",
+    "sourceSha256": "5e76125c1be3b85eb3f35955eb22c0019917cd6d4f92b7af3eb0241cf3dfd3c8",
+    "loaderSha256": "4a3c9c6f3a5c440309d71b4554879a64e53b1a7c194f40f703e43f825be496be",
+    "passedChecks": 25,
+    "failedChecks": 0,
     "fullProgramExecuted": false,
     "robloxRuntimeTested": false,
-    "reexecutionsCountedAgain": false
+    "checks": [
+      {
+        "name": "compile_main",
+        "exitCode": 0,
+        "log": "compile_main.log"
+      },
+      {
+        "name": "compile_loader",
+        "exitCode": 0,
+        "log": "compile_loader.log"
+      },
+      {
+        "name": "serializer_budget",
+        "exitCode": 0,
+        "log": "serializer_budget.log"
+      },
+      {
+        "name": "animation_timings",
+        "exitCode": 0,
+        "log": "animation_timings.log"
+      },
+      {
+        "name": "animation_checkpoints",
+        "exitCode": 0,
+        "log": "animation_checkpoints.log"
+      },
+      {
+        "name": "vfx_accounting",
+        "exitCode": 0,
+        "log": "vfx_accounting.log"
+      },
+      {
+        "name": "vfx_discovery_budget",
+        "exitCode": 0,
+        "log": "vfx_discovery_budget.log"
+      },
+      {
+        "name": "vfx_codec",
+        "exitCode": 0,
+        "log": "vfx_codec.log"
+      },
+      {
+        "name": "vfx_sound_fields",
+        "exitCode": 0,
+        "log": "vfx_sound_fields.log"
+      },
+      {
+        "name": "audio_reports",
+        "exitCode": 0,
+        "log": "audio_reports.log"
+      },
+      {
+        "name": "vfx_chunk_adapter",
+        "exitCode": 0,
+        "log": "vfx_chunk_adapter.log"
+      },
+      {
+        "name": "vfx_chunk_writer",
+        "exitCode": 0,
+        "log": "vfx_chunk_writer.log"
+      },
+      {
+        "name": "vfx_python_reassembler",
+        "exitCode": 0,
+        "log": "vfx_python_reassembler.log"
+      },
+      {
+        "name": "legacy_vfx_extract",
+        "exitCode": 0,
+        "log": "legacy_vfx_extract.log"
+      },
+      {
+        "name": "legacy_vfx",
+        "exitCode": 0,
+        "log": "legacy_vfx.log"
+      },
+      {
+        "name": "animation_chunks_extract",
+        "exitCode": 0,
+        "log": "animation_chunks_extract.log"
+      },
+      {
+        "name": "animation_chunks",
+        "exitCode": 0,
+        "log": "animation_chunks.log"
+      },
+      {
+        "name": "animation_metadata_extract",
+        "exitCode": 0,
+        "log": "animation_metadata_extract.log"
+      },
+      {
+        "name": "animation_metadata",
+        "exitCode": 0,
+        "log": "animation_metadata.log"
+      },
+      {
+        "name": "audio_caller_extract",
+        "exitCode": 0,
+        "log": "audio_caller_extract.log"
+      },
+      {
+        "name": "audio_caller",
+        "exitCode": 0,
+        "log": "audio_caller.log"
+      },
+      {
+        "name": "batch_report_extract",
+        "exitCode": 0,
+        "log": "batch_report_extract.log"
+      },
+      {
+        "name": "batch_report",
+        "exitCode": 0,
+        "log": "batch_report.log"
+      },
+      {
+        "name": "loader_extract",
+        "exitCode": 0,
+        "log": "loader_extract.log"
+      },
+      {
+        "name": "loader",
+        "exitCode": 0,
+        "log": "loader.log"
+      }
+    ],
+    "toolchain": {
+      "luau": "0.750",
+      "lune": "lune 0.11.0"
+    }
   },
   "changes": [
-    "manual controls no longer depend on historical stopped AUTO pending state",
-    "portable native staging with verified copy into requested output folder",
-    "preserved native descriptors, copy failure proof and cancellation outcomes",
-    "place export and last-output-folder controls",
-    "read-only Workspace hierarchy browser"
+    "animation JSON uses CPU-budgeted yields and periodic verified report checkpoints",
+    "audio reports use bounded checkpoint cadence and explicit timing metrics",
+    "VFX preserves repeated-time sequence keypoints and binary attribute bytes",
+    "VFX includes Configuration and four existing SoundEffect schemas",
+    "large VFX bundles use verified GMS-VFX-CHUNKED parts",
+    "VFX accounting counts stored groups and nodes independently of diagnostics",
+    "covered VFX roots do not consume the distinct-group budget twice"
   ]
 }

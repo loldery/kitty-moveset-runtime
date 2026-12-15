@@ -1,4 +1,4 @@
-# Kitty Moveset 5.8.1
+# Kitty Moveset 5.8.2
 
 Exportação de animações, modelos, VFX, SFX e referências disponíveis ao cliente. A coleta automática é opcional e **começa desligada**. Este repositório distribui o runtime completo, o loader e os hashes da release.
 
@@ -6,7 +6,15 @@ Exportação de animações, modelos, VFX, SFX e referências disponíveis ao cl
 
 [Baixar o pacote completo para Windows](https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/main/local-studio/Kitty_Local_Studio.zip) · [Baixar só o plugin](https://raw.githubusercontent.com/loldery/kitty-moveset-runtime/main/local-studio/KittyWorkspace.rbxmx) · [Instruções de uso](local-studio/README.md)
 
-O aplicativo organiza arquivos já salvos. O plugin abre o Workspace em um painel à direita no modo de edição do Studio. Ambos funcionam de forma independente do runtime 5.8.1.
+O aplicativo organiza arquivos já salvos. O plugin abre o Workspace em um painel à direita no modo de edição do Studio. Ambos funcionam de forma independente do runtime.
+
+## O que mudou na 5.8.2
+
+Animações e SFX agora agrupam checkpoints para reduzir reescritas de relatórios. O serializador cede execução por orçamento de CPU. Os relatórios incluem tempos por etapa para distinguir espera pelo recurso, serialização e disco.
+
+Nos VFX, foram corrigidas perdas de curvas com horários repetidos e de atributos binários. O snapshot inclui Configuration e quatro classes de efeitos de som. Bundles acima de 32 MiB podem usar partes verificadas. Candidatos contidos em grupos já selecionados deixam de consumir o limite de grupos duas vezes, e o resumo conta apenas os objetos efetivamente salvos.
+
+Veja os resultados, as condições dos testes e os limites em [RELEASE_5_8_2.md](RELEASE_5_8_2.md). Não houve medição de velocidade dentro de Heroes Battlegrounds nesta validação.
 
 ## Executar no Potassium
 
@@ -64,15 +72,17 @@ No AUTO, as saídas ficam em `sessions/<sessao>/<categoria>/<tarefa>/`. `current
 
 O provider nativo recebe um nome curto na raiz do workspace; depois, o helper confirma o arquivo e copia seus bytes para a pasta final, com nova leitura. A origem temporária é preservada. Uma falha de cópia informa o caminho temporário e não é apresentada como sucesso no destino. Arquivos com conteúdo diferente não são sobrescritos.
 
-Conserve manifestos, sidecars e partes de animações grandes junto dos arquivos principais. O preparador Python do projeto completo pode reconstruir `.chunks.json` e suas partes `.bin`; ele não é necessário para iniciar o runtime.
+Conserve manifestos, sidecars e partes junto dos arquivos principais. Animações grandes usam `GMS-ANIMATION-CHUNKED`; VFX grandes usam `GMS-VFX-CHUNKED`. As partes `.bin` e o índice `.chunks.json` formam um único documento.
+
+O [preparador atualizado](tools/kitty_prepare_exports.py), o [reassembler](tools/reassemble_gms.py) e o [atalho Windows](tools/Preparar_Exports.cmd) devem ficar juntos. Com Python instalado, arraste a pasta exportada para o atalho para gerar os JSONs reconstruídos. Essa etapa é necessária apenas para preparar arquivos divididos para importação, e não para iniciar o runtime. O preparador preserva os arquivos originais e os estados parciais.
 
 ## Cópia local
 
-Salve `main.lua` como `Kitty/Kitty_Moveset_v5_8_1.lua` no workspace do Potassium e execute o loader, ou execute o main diretamente. Uma alteração no main invalida o pin SHA-256 distribuído.
+Salve `main.lua` como `Kitty/Kitty_Moveset_v5_8_2.lua` no workspace do Potassium e execute o loader, ou execute o main diretamente. Uma alteração no main invalida o pin SHA-256 distribuído.
 
 ## Validação e limites
 
-A release foi compilada com Luau oficial. Foram aprovados **245 casos do main**, **38 casos do loader** e **85 verificações estáticas de preservação**. Os casos executam funções reais extraídas com serviços, arquivos e Instances simulados quando necessário; reexecuções de candidatos não entram novamente nessa contagem.
+O main e o loader foram compilados com Luau. As funções extraídas foram verificadas com testes de integridade, cancelamento, falha de IO, serialização, checkpoints, metadados, áudio e VFX, incluindo reconstrução de um payload de aproximadamente 33 MiB. Os resultados e o SHA-256 da fonte estão em `release.json`. As contagens de comandos de verificação incluem compilação e extração das suítes; não são uma contagem de testes executados dentro do jogo.
 
 **Não houve execução completa no Roblox, Studio ou Potassium nesta validação.** `robloxRuntimeTested` permanece `false`. A interface renderizada, a API nativa do executor e a reprodução dos recursos precisam de confirmação nesse ambiente.
 

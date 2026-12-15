@@ -1,4 +1,4 @@
--- Kitty Moveset Studio v5.8.3 | Descoberta por jogo, geração de clipes com poses e exportação em lote.
+-- Kitty Moveset Studio v5.8.4 | Descoberta por jogo, geração de clipes com poses e exportação em lote.
 -- Abra uma vez. O painel usa PlayerGui e o monitor acompanha o respawn.
 -- Relatórios de referências guardam IDs e nomes; poses locais usam o formato GMS-ANIMATION.
 -- KITTY_TEST_BEGIN media_access
@@ -1043,7 +1043,7 @@ do
     for _, existing in ipairs(guiParent:GetChildren()) do
         if existing.Name == "Kitty_MovesetStudio" and existing:IsA("ScreenGui") and existing:GetAttribute("KittyInternal") == true then
             local revision = existing:GetAttribute("KittyRevision")
-            if revision == "5.8.3" and existing:GetAttribute("KittyAutoCapable")==true and KittyMediaAccess.getApiKey()==nil then
+            if revision == "5.8.4" and existing:GetAttribute("KittyAutoCapable")==true and KittyMediaAccess.getApiKey()==nil then
                 local panel = existing:FindFirstChild("Editor")
                 if not reopened and panel and panel:IsA("GuiObject") then
                     existing.Enabled = true
@@ -1072,7 +1072,7 @@ end
 -- Export state: identifiers are strings; no asset access is bypassed.
 local AnimationExport = (function()
     local E = {
-        version = "5.8.3", alive = true, busy = false,
+        version = "5.8.4", alive = true, busy = false,
         tracks = setmetatable({}, { __mode = "k" }),
         observed = {}, lastPlayed = nil, job = nil, statusSink = nil,
     }
@@ -2287,6 +2287,59 @@ function C.adler32(bytes,state)
     end
     return string.format("%04x%04x",b,a),{a=a,b=b}
 end
+-- Only examine already-encoded GMS tables. Native JSON providers may silently
+-- drop mixed keys or pad sparse arrays. Validate before handing them a block.
+-- Keep a set of large containers, not a second copy of the clip. A large
+-- sequence can still use a single native call for each small keyframe.
+local function animationPlan(root,check)
+    local split,active={},{}
+    local remaining=256
+    local kindOf,inf=type,math.huge
+    local function inspect(t,depth)
+        if active[t] then error("Cyclic payload table") end
+        if depth>=512 and next(t)~=nil then error("JSON nesting limit exceeded") end
+        active[t]=true
+        local count,maxIndex,object,weight=0,0,false,2
+        for k,v in pairs(t) do
+            remaining-=1
+            if remaining==0 then
+                check()
+                remaining=256
+            end
+            count+=1
+            if k==count then
+                if count>maxIndex then maxIndex=count end
+            elseif kindOf(k)=="string" then
+                object=true
+                weight+=6*#k+3
+            else
+                if not integer(k,1,9007199254740991) then error("JSON object keys must be strings") end
+                if k>maxIndex then maxIndex=k end
+            end
+            local kind=kindOf(v)
+            if kind=="table" then
+                weight+=inspect(v,depth+1)
+            elseif kind=="number" then
+                if not (v>-inf and v<inf) then error("Non-finite JSON number") end
+                weight+=32
+            elseif kind=="string" then
+                weight+=6*#v+2
+            else
+                assert(kind=="boolean","Non-JSON value in payload")
+                weight+=5
+            end
+            weight+=1
+        end
+        if object and maxIndex~=0 then error("Mixed JSON table keys") end
+        if not object and maxIndex~=count then error("Sparse JSON array") end
+        active[t]=nil
+        -- This conservative work estimate is separate from actual file limits.
+        if weight>2*1024*1024 then split[t]=true end
+        return weight
+    end
+    inspect(root,0)
+    return split
+end
 function C.stream(value,emit,options)
     options=options or {}
     local encode=assert(options.jsonEncode,"JSON scalar encoder required")
@@ -2303,6 +2356,14 @@ function C.stream(value,emit,options)
             started=clock()
         end
     end
+    local split
+    if options.animationJsonEncode==true and not options.forceChunked
+        and type(value)=="table" and value.format=="GMS-ANIMATION" and value.version==1
+        and (options.sourceFormat==nil or options.sourceFormat=="GMS-ANIMATION") then
+        check()
+        split=animationPlan(value,check)
+        check()
+    end
     local walk
     walk=function(item,depth)
         visited+=1
@@ -2314,6 +2375,22 @@ function C.stream(value,emit,options)
             if kind=="number" then assert(item==item and item>-math.huge and item<math.huge,"Non-finite JSON number") end
             local text=encode(item);assert(type(text)=="string","JSON scalar encoder returned no string")
             emit(text);return
+        end
+        if split and not split[item] then
+            local ok,raw=pcall(encode,item)
+            if depth>0 then check() end
+            local key=next(item)
+            local array=type(key)=="number"
+            if ok and type(raw)=="string" and #raw>=2 and (#raw>2 or key==nil)
+                and ((not array and raw:sub(1,1)=="{" and raw:sub(-1)=="}")
+                    or ((array or key==nil) and raw:sub(1,1)=="[" and raw:sub(-1)=="]")) then
+                assert(not options.isCancelled or not options.isCancelled(),"Serialization cancelled")
+                emit(raw)
+                return
+            end
+            -- A provider may only handle scalars or reject nested tables.
+            -- No bytes for this item have been emitted, so fall back once.
+            split=nil
         end
         assert(not active[item],"Cyclic payload table")
         active[item]=true
@@ -5736,7 +5813,7 @@ end
 local gui = mk("ScreenGui", { Name = "Kitty_MovesetStudio", ResetOnSpawn = false, IgnoreGuiInset = true,
     DisplayOrder = 999998, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
 gui:SetAttribute("KittyInternal",true)
-gui:SetAttribute("KittyRevision","5.8.3")
+gui:SetAttribute("KittyRevision","5.8.4")
 gui:SetAttribute("KittyAutoCapable",true)
 pcall(function() gui.Parent = guiParent() end)
 if not gui.Parent then pcall(function() gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end) end
@@ -5749,7 +5826,7 @@ edge(root, TH.accent, 2)
 -- top bar
 local bar = mk("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = TH.panel, BorderSizePixel = 0 }, root)
 edge(bar, TH.line, 1)
-label(bar, "KITTY MOVESET 5.8.3", { Size = UDim2.new(0, 240, 1, 0), Position = UDim2.fromOffset(10, 0), TextSize = 13 })
+label(bar, "KITTY MOVESET 5.8.4", { Size = UDim2.new(0, 240, 1, 0), Position = UDim2.fromOffset(10, 0), TextSize = 13 })
 local enableBtn = button(bar, masterEnabled and "ENABLED" or "DISABLED",
     { Size = UDim2.fromOffset(78, 22), Position = UDim2.fromOffset(250, 4),
       BackgroundColor3 = masterEnabled and TH.green or TH.card, TextColor3 = masterEnabled and TH.bg or TH.text })
@@ -12938,13 +13015,13 @@ function Factory.new(options,d)
                 return failed(stage or "load",{error=short(problem,1000)},stage=="cancelled")
             end
             local ok,encoded=pcall(d.animationCodec.encode,clip,{id=payload.assetId or lease.id,name=payload.name,
-                source=payload.source,actor=payload.actor,origin="automatic_fresh_fetch",exporterVersion="5.8.3",
+                source=payload.source,actor=payload.actor,origin="automatic_fresh_fetch",exporterVersion="5.8.4",
                 note="Observed reference/actor is provenance, not inferred attack logic."},{recoverRigMetadata=true})
             if not borrowed then pcall(function()clip:Destroy()end) end
             if not ok then return failed("animation_encode",{error=short(encoded,1000)},true) end
             local stats=encoded.stats or {}
             if (stats.poses or 0)+(stats.curveKeys or 0)==0 then return failed("empty_animation",{stats=stats},true) end
-            local saved=d.chunkedAnimation.writePayload(encoded,{directory=target,fileName=(payload.assetId or lease.id)..".json",
+            local saved=d.chunkedAnimation.writePayload(encoded,{animationJsonEncode=true,directory=target,fileName=(payload.assetId or lease.id)..".json",
                 jsonEncode=function(value)return http:JSONEncode(value)end,writeText=d.writeText,sha256=IO.sha256,
                 isCancelled=isCancelled,yield=d.wait,metadata={assetId=payload.assetId or lease.id,stats=stats}})
             if not saved.ok then return failed("animation_write",{error=short(saved.error),partialIndex=saved.indexFile}) end
@@ -13654,7 +13731,7 @@ do
         fitExportDialog()
         if Workspace.CurrentCamera then AddConn(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fitExportDialog)) end
         AddConn(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(fitExportDialog))
-        label(dialog, "KITTY EXPORT | V5.8.3", {
+        label(dialog, "KITTY EXPORT | V5.8.4", {
             Size = UDim2.fromOffset(220,26), Position = UDim2.fromOffset(16, 10), TextSize = 15,
         })
         button(dialog, "X", { Size = UDim2.fromOffset(28, 24), Position = UDim2.new(1, -40, 0, 10), TextColor3 = TH.red }, function()
@@ -15359,6 +15436,7 @@ do
                             local now=clock()
                             seconds[phase]+=now-last
                             last=now
+                            return now
                         end
                         local function fileWrite(path,bytes)
                             mark("serialization")
@@ -15430,7 +15508,7 @@ do
                         if job.cancelled or job.stopped or not E.alive then break end
                         setStatus(string.format("%d/%d | %s [%s] | %d arquivos, %d falhas", index, total, item.name, item.id, #manifest.exported, #manifest.failures))
                         updateLiveReport(item)
-                        mark("other")
+                        local requestedAt=mark("other")
                         local clip, stage, fetchError, borrowed = fetchClip(item.id, job)
                         mark("clipWait")
                         activeClip = borrowed and nil or clip
@@ -15473,7 +15551,7 @@ do
                                 if job.cancelled or not E.alive then break end
                                 local filename=string.format("%05d_%s_%s.json",index,safeName(item.name),item.id)
                                 mark("other")
-                                local serialized=KittyChunkedAnimation.writePayload(payload,{directory=destination,fileName=filename,
+                                local serialized=KittyChunkedAnimation.writePayload(payload,{animationJsonEncode=true,directory=destination,fileName=filename,
                                     jsonEncode=function(value)return HttpService:JSONEncode(value)end,
                                     writeText=destination and writeClip or nil,
                                     maxMemoryBytes=not destination and math.max(1,MAX_BUNDLE_BYTES-memoryBytes) or nil,
@@ -15483,7 +15561,7 @@ do
                                     onProgress=function(info)
                                         if E.alive then setStatus(string.format("%s: %d partes, %d bytes verificados",item.name,info.parts,info.bytes)) end
                                     end})
-                                mark("serialization")
+                                local completedAt=mark("serialization")
                                 if serialized.ok then
                                     if not destination then memoryBytes+=serialized.bytes;entries[#entries+1]=payload end
                                     local stats=payload.stats or {}
@@ -15492,6 +15570,7 @@ do
                                         originalPaths=item.originalPaths,originalNames=item.originalNames,declaredFields=item.declaredFields,
                                         retryKinds=item.retryKinds,retrySource=item.retrySource,
                                         file=destination and serialized.file or nil,bytes=serialized.bytes,
+                                        requestToVerifiedSeconds=destination and (completedAt-requestedAt) or nil,
                                         storageFormat=serialized.mode=="chunked" and KittyChunkedAnimation.format or "GMS-ANIMATION",
                                         partCount=serialized.partCount,warnings=payload.warnings or {},stats=stats,
                                         partial=payload.partial==true,omittedRigData=payload.omittedRigData or 0,

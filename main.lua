@@ -1,6 +1,20 @@
--- Kitty Moveset Studio v5.8.2 | Descoberta por jogo, geração de clipes com poses e exportação em lote.
+-- Kitty Moveset Studio v5.8.3 | Descoberta por jogo, geração de clipes com poses e exportação em lote.
 -- Abra uma vez. O painel usa PlayerGui e o monitor acompanha o respawn.
 -- Relatórios de referências guardam IDs e nomes; poses locais usam o formato GMS-ANIMATION.
+-- KITTY_TEST_BEGIN media_access
+-- Optional caller-supplied Open Cloud key stays in this session; no file/UI/global discovery.
+local KittyMediaAccess = (function(options)
+    local key = type(options) == "table" and rawget(options, "mediaApiKey") or nil
+    if type(key) ~= "string" or #key < 1 or #key > 8192 or key:find("[^\33-\126]") then key = nil end
+    local authenticationRequired = false
+    return {
+        getApiKey = function() return key end,
+        isAuthenticationRequired = function() return authenticationRequired end,
+        markAuthenticationRequired = function() authenticationRequired = true end,
+        clear = function() key = nil; authenticationRequired = false end,
+    }
+end)(...)
+-- KITTY_TEST_END media_access
 local Players           = game:GetService("Players")
 local RunService        = game:GetService("RunService")
 local Workspace         = game:GetService("Workspace")
@@ -1022,14 +1036,14 @@ end
 return Runtime
 
 end)()).new()
--- A second launch reopens this session instead of registering the same listeners twice.
+-- A second launch reopens the session unless new in-memory media credentials were supplied.
 do
     local guiParent = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui")
     local reopened = false
     for _, existing in ipairs(guiParent:GetChildren()) do
         if existing.Name == "Kitty_MovesetStudio" and existing:IsA("ScreenGui") and existing:GetAttribute("KittyInternal") == true then
             local revision = existing:GetAttribute("KittyRevision")
-            if revision == "5.8.2" and existing:GetAttribute("KittyAutoCapable")==true then
+            if revision == "5.8.3" and existing:GetAttribute("KittyAutoCapable")==true and KittyMediaAccess.getApiKey()==nil then
                 local panel = existing:FindFirstChild("Editor")
                 if not reopened and panel and panel:IsA("GuiObject") then
                     existing.Enabled = true
@@ -1058,7 +1072,7 @@ end
 -- Export state: identifiers are strings; no asset access is bypassed.
 local AnimationExport = (function()
     local E = {
-        version = "5.8.2", alive = true, busy = false,
+        version = "5.8.3", alive = true, busy = false,
         tracks = setmetatable({}, { __mode = "k" }),
         observed = {}, lastPlayed = nil, job = nil, statusSink = nil,
     }
@@ -2146,7 +2160,7 @@ end)()
 local KittyManualGate = (function()
 -- Manual jobs depend on live ownership. Historical queue uncertainty is retained,
 -- but it is not treated as evidence of a currently executing native/API call.
-local G={version="5.8.2"}
+local G={version="5.8.3"}
 
 function G.nativeBlock(io)
     local pending=io and io.pendingNative
@@ -2652,7 +2666,7 @@ end
 -- The caller supplies disk/HTTP adapters. This module never plays or records audio.
 local AudioBulk = (function()
     -- Kitty audio exporter; existing GMS data schema stays compatible.
-    local A = { version = "5.8.2", format = "GMS-AUDIO-BUNDLE" }
+    local A = { version = "5.8.3", format = "GMS-AUDIO-BUNDLE" }
     local LIMIT = { nodes = 50000, scanned = 250000, media = 10000, depth = 256,
         curve = 4096, notes = 10000, text = 1024 * 1024, attributes = 512,
         binary = 32 * 1024 * 1024, manifest = 32 * 1024 * 1024, clipboard = 8 * 1024 * 1024 }
@@ -5722,7 +5736,7 @@ end
 local gui = mk("ScreenGui", { Name = "Kitty_MovesetStudio", ResetOnSpawn = false, IgnoreGuiInset = true,
     DisplayOrder = 999998, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
 gui:SetAttribute("KittyInternal",true)
-gui:SetAttribute("KittyRevision","5.8.2")
+gui:SetAttribute("KittyRevision","5.8.3")
 gui:SetAttribute("KittyAutoCapable",true)
 pcall(function() gui.Parent = guiParent() end)
 if not gui.Parent then pcall(function() gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end) end
@@ -5735,7 +5749,7 @@ edge(root, TH.accent, 2)
 -- top bar
 local bar = mk("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = TH.panel, BorderSizePixel = 0 }, root)
 edge(bar, TH.line, 1)
-label(bar, "KITTY MOVESET 5.8.2", { Size = UDim2.new(0, 240, 1, 0), Position = UDim2.fromOffset(10, 0), TextSize = 13 })
+label(bar, "KITTY MOVESET 5.8.3", { Size = UDim2.new(0, 240, 1, 0), Position = UDim2.fromOffset(10, 0), TextSize = 13 })
 local enableBtn = button(bar, masterEnabled and "ENABLED" or "DISABLED",
     { Size = UDim2.fromOffset(78, 22), Position = UDim2.fromOffset(250, 4),
       BackgroundColor3 = masterEnabled and TH.green or TH.card, TextColor3 = masterEnabled and TH.bg or TH.text })
@@ -6892,7 +6906,7 @@ local Factory = {}
 
 function Factory.new(codec)
     assert(type(codec)=="table" and type(codec.snapshot)=="function", "VFXCodec ausente.")
-    local B={version="5.8.2",format="GMS-VFX-BUNDLE"}
+    local B={version="5.8.3",format="GMS-VFX-BUNDLE"}
     local LIMIT={scanned=250000,effects=5000,nodes=20000,totalNodes=200000,
         warnings=10000,depth=128,bundleBytes=32*1024*1024,clipboardBytes=8*1024*1024,
         captureNodes=10000,events=100000,connections=25000,captureSeconds=60}
@@ -7426,7 +7440,7 @@ function Factory.new(codec)
         return {format=B.format,version=1,exporterVersion=B.version,name=name,category=kind,scope=scopeReport,
             classification="name_and_path_heuristic",profile=profileOf(opts),nodes={},dependencies={},warnings={},
             summary={nodes=0,incomplete=false,excludedScripts=0},limitations={
-                "Configuracoes e referencias publicas visiveis no cliente; nenhum arquivo binario de textura, mesh ou audio foi baixado.",
+                "Configuracoes e referencias visiveis no cliente; arquivos de textura/malha e seus vinculos, quando obtidos, constam do media_manifest.json.",
                 "Scripts, codigo de servidor, dano, camera programada e regras do finisher nao sao reconstruidos.",
                 "ParticleEmitter:Emit() nao fornece evento publico de captura; contagens e instantes de bursts nao sao inferidos.",
             }}
@@ -7439,8 +7453,9 @@ function Factory.new(codec)
         local ok,err=pcall(function()
             doc.sourcePath=context.pathOf(root)
             context:addTree(root);context:previewAncestors(root);context:dependencies()
-            doc.rootKey=context.keys[root]
         end)
+        -- A later traversal failure must not discard a root already captured.
+        doc.rootKey=context.keys[root]
         if not ok then doc.summary.incomplete=true;context:warning("snapshot",err)end
         context:finalize()
         return doc,context
@@ -7465,12 +7480,15 @@ function Factory.new(codec)
     local function updateVfxTotals(manifest,fileCount,snapshotNodes)
         local s=manifest.summary
         s.unprocessed=math.max(0,s.total-s.processed)
-        s.fileCount=fileCount
+        s.bundleFileCount=fileCount
+        s.mediaFileCount=type(manifest.media)=="table"and type(manifest.media.summary)=="table"and (manifest.media.summary.outputFiles or 0)or 0
+        s.fileCount=fileCount+s.mediaFileCount
         s.snapshotNodes=snapshotNodes
         s.unstoredNodes=snapshotNodes-s.nodes
         s.failed=s.processed-s.exported
         s.issueCount=#manifest.failures
-        s.binaryAssetsDownloaded=0
+        s.binaryAssetsDownloaded=type(manifest.media)=="table"and type(manifest.media.summary)=="table"and (manifest.media.summary.downloaded or 0)or 0
+        s.binaryAssetsStored=type(manifest.media)=="table"and type(manifest.media.summary)=="table"and (manifest.media.summary.stored or 0)or 0
     end
     local function resetVfxStoredTotals(s)
         s.exported=0
@@ -7502,7 +7520,7 @@ function Factory.new(codec)
         local lastYield,lastProgress,lastCheckpoint=started,started,started
         local checkpointEvery=math.max(10,math.ceil(#documents/64))
         local timing={scope="vfx_export_before_final_report",snapshotSeconds=0,encodeSeconds=0,chunkSeconds=0,
-            fileSeconds=0,checkpointSeconds=0,yieldSeconds=0,totalSeconds=0}
+            fileSeconds=0,checkpointSeconds=0,yieldSeconds=0,mediaSeconds=0,totalSeconds=0}
         manifest.summary.timing=timing
         manifest.summary.checkpointInterval=checkpointEvery
         local directory=opts.outputPath and validateOutput(opts.outputPath)or nil
@@ -7526,6 +7544,32 @@ function Factory.new(codec)
                 append(manifest,"warnings",{stage="storage",error="Falha na pasta; tentando pacote para copiar: "..short(err)})
             end
         end
+        local media
+        if opts.downloadMedia~=false and type(h.createMediaSession)=="function"then
+            if disk then
+                local opened,session=pcall(h.createMediaSession,directory)
+                if opened and type(session)=="table"and type(session.attach)=="function"
+                    and type(session.confirmBundle)=="function"and type(session.finish)=="function"then
+                    media=session
+                    manifest.media={status="queued",manifest="media_manifest.json",requested=true}
+                else
+                    manifest.media={status="unavailable",requested=true}
+                    manifest.summary.incomplete=true
+                    append(manifest,"failures",{stage="media_init",error=short(session or "Media session unavailable")})
+                end
+            else
+                manifest.media={status="storage_unavailable",requested=true}
+                manifest.summary.incomplete=true
+            end
+        end
+        local function confirmMedia(bundleKey,file)
+            if not media then return end
+            local ok,why=pcall(function()return media:confirmBundle(bundleKey,file)end)
+            if not ok or why==false then
+                manifest.summary.incomplete=true
+                append(manifest,"failures",{stage="media_binding",file=file,error=short(why)})
+            end
+        end
         for index,entry in ipairs(documents)do
             if cancelled(h)then manifest.summary.cancelled=true;manifest.summary.incomplete=true;break end
             local snapshotStart=clock(h)
@@ -7539,6 +7583,16 @@ function Factory.new(codec)
                 if totalNodes>LIMIT.totalNodes then
                     append(manifest,"failures",{name=entry.name,stage="limit",error="Limite de 200000 nos por lote atingido; restante nao processado."})
                     manifest.summary.incomplete=true;break
+                end
+                local bundleKey=string.format("%05d_%s.json",index,safeName(doc.name))
+                if media then
+                    local mediaStart=clock(h)
+                    local linked,why=pcall(function()return media:attach(doc,bundleKey)end)
+                    timing.mediaSeconds+=clock(h)-mediaStart
+                    if not linked or why==false then
+                        doc.summary.incomplete=true;doc.status="partial";manifest.summary.incomplete=true
+                        append(manifest,"failures",{stage="media_index",name=doc.name,error=short(why)})
+                    end
                 end
                 local encodeStart=clock(h)
                 local encoded,text=pcall(encode,doc)
@@ -7573,6 +7627,7 @@ function Factory.new(codec)
                         fileCount+=1+(result.partCount or 0)
                         manifest.summary.chunkedGroups+=1
                         countVfxStored(manifest.summary,doc)
+                        confirmMedia(bundleKey,result.file)
                     else
                         manifest.summary.incomplete=true
                         append(manifest,"failures",{name=entry.name,path=entry.path,stage="chunk_write",
@@ -7600,7 +7655,10 @@ function Factory.new(codec)
                     end
                     manifest.effects[#manifest.effects+1]=record
                     if doc.summary.incomplete or doc.summary.cancelled then manifest.summary.incomplete=true end
-                    if record.stored then countVfxStored(manifest.summary,doc) end
+                    if record.stored then
+                        countVfxStored(manifest.summary,doc)
+                        if disk then confirmMedia(bundleKey,filename)end
+                    end
                 end
             end
             manifest.summary.processed=index
@@ -7623,6 +7681,20 @@ function Factory.new(codec)
                 pause(h)
                 lastYield=clock(h)
                 timing.yieldSeconds+=lastYield-pauseStart
+            end
+        end
+        if media then
+            local mediaStart=clock(h)
+            local finished,result=pcall(function()return media:finish()end)
+            timing.mediaSeconds+=clock(h)-mediaStart
+            if finished and type(result)=="table"and type(result.summary)=="table"then
+                manifest.media={status=result.status,manifest="media_manifest.json",requested=true,summary=result.summary}
+                if result.summary.complete~=true then manifest.summary.incomplete=true end
+                if result.summary.cancelled then manifest.summary.cancelled=true end
+            else
+                manifest.media={status="error",manifest="media_manifest.json",requested=true}
+                manifest.summary.incomplete=true
+                append(manifest,"failures",{stage="media_export",error=short(result)})
             end
         end
         if cancelled(h)then manifest.summary.cancelled=true;manifest.summary.incomplete=true end
@@ -7653,7 +7725,7 @@ function Factory.new(codec)
                 manifestText=encode(manifest);copyText=manifestText
             end
         end
-        return {manifest=manifest,manifestText=manifestText,directory=directory,copyText=copyText,fileCount=fileCount}
+        return {manifest=manifest,manifestText=manifestText,directory=directory,copyText=copyText,fileCount=manifest.summary.fileCount}
     end
     function B.export(opts,hooks)
         opts=opts or {};local h=hooks or {}
@@ -8207,6 +8279,9 @@ function UI.mount(bulk, options)
                 return KittyIO.writeText(path,text)
             end
         end
+        if type(options.createMediaSession)=="function"then
+            h.createMediaSession=function(path)return options.createMediaSession(path,h)end
+        end
         return h
     end
     local function ready()
@@ -8237,7 +8312,14 @@ function UI.mount(bulk, options)
         for _,key in ipairs({"scanned","discovered","exported","failed","nodes","events","cancelled","truncated","partial"}) do
             if summary[key]~=nil then append(key..": "..tostring(summary[key])) end
         end
-        append("Os assets de textura/malha/som sao referencias; nenhum download binario e presumido.")
+        local media=manifest.media
+        if type(media)=="table"and type(media.summary)=="table"then
+            local ms=media.summary
+            append(string.format("MIDIA: %d imagens | %d malhas brutas | %d OBJ | %d reutilizados | %d falhas | %d pendentes",
+                ms.imagesStored or 0,ms.meshesStored or 0,ms.derivedStored or 0,ms.reused or 0,ms.failed or 0,ms.pending or 0))
+            if ms.authenticationRequired then append("MIDIA PENDENTE: a API do Roblox requer autenticacao. Configure mediaApiKey no loader; instrucoes no README.") end
+            append("Arquivos e vinculos por efeito: media_manifest.json. Malhas brutas e conversoes possuem validacoes distintas.")
+        else append("Arquivos de textura/malha nao confirmados; consulte o estado de midia no manifesto.")end
         append("Os nomes e caminhos originais ficam nos JSON. Categorias por nome sao indicacoes, nao confirmacao da logica de um finisher.")
         local count=0
         for _,warning in ipairs(manifest.warnings or {}) do
@@ -8402,7 +8484,8 @@ function UI.mount(bulk, options)
         append("4. Ao terminar, o exportador salva a captura. Para encerrar antes, PARAR / SALVAR.")
         append("5. Repita para outros efeitos/variantes/esportes; o que nao chegou ao cliente nao pode ser exportado.")
         append("6. O resultado mostra a pasta ou o JSON disponível nesta sessão.")
-        append("Texturas e malhas sao referencias. Scripts, dano, sincronismo atacante/vitima e chamadas Emit() nao sao recuperados.")
+        append("VFX tenta salvar texturas e malhas na pasta assets. media_manifest.json vincula cada arquivo ao objeto/propriedade original.")
+        append("Scripts, dano, sincronismo atacante/vitima e chamadas Emit() nao sao recuperados.")
         append("PERFIL: universo "..profile.universeId.." / lugar "..profile.placeId)
         append("DESTINO: "..storageRoot.."/vfx_exports/<lote>")
         append(diskAvailable()and "Gravacao de arquivos disponivel no ambiente."or "Sem gravacao de arquivos; transferencia por JSON/clipboard com limite informado.")
@@ -8472,6 +8555,10 @@ end)()
     AnimationExport.vfxCodec=modules.codec
     AnimationExport.vfx=modules.ui.mount(modules.bulk,{
         parent=gui,visible=false,runtime=Kitty,storageRoot=Kitty.storageRoot,
+        createMediaSession=function(path,h)
+            assert(type(AnimationExport.createVfxMediaSession)=="function","Exportador de midia ainda nao inicializado.")
+            return AnimationExport.createVfxMediaSession(path,h)
+        end,
         isBusy=function()
             if AnimationExport.busy then return true end
             local ready=KittyManualGate.prepare(AnimationExport,KittyIO)
@@ -8481,12 +8568,12 @@ end)()
 end
 
 -- =====================================================================
--- KITTY PLACE SNAPSHOT  |  5.8.2
+-- KITTY PLACE SNAPSHOT  |  5.8.3
 -- Single native Roblox .rbxl of the client-visible DataModel. No server
 -- privilege elevation, remote-event replay or undisclosed telemetry.
 -- =====================================================================
 local KittyPlaceSnapshot = (function()
-    local S = { version = "5.8.2" }
+    local S = { version = "5.8.3" }
     local function makeDir(path)
         if type(isfolder) ~= "function" or type(makefolder) ~= "function" then
             return false
@@ -8550,7 +8637,7 @@ local KittyPlaceSnapshot = (function()
         local place = tostring(game.PlaceId)
         local runId = opts.runId or KittyIO.newRunId("snapshot",opts.environment)
         local doc = {
-            format = "KITTY-CLIENT-PLACE-SNAPSHOT", version = 1, exporterVersion="5.8.2",runId=runId,
+            format = "KITTY-CLIENT-PLACE-SNAPSHOT", version = 1, exporterVersion="5.8.3",runId=runId,
             createdUtc = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             universeId = tostring(game.GameId), placeId = place,
             sourceScope = "client_visible_replicated_state_only",
@@ -9355,7 +9442,7 @@ local KittyModelBulk = (function()
         local dest = o.outputPath or ("Kitty/models_" .. stamp)
         local runId=o.runId or KittyIO.newRunId("models",o.environment)
         local doc = {
-            format = "KITTY-3D-MANIFEST", version = 1, exporterVersion="5.8.2",runId=runId,
+            format = "KITTY-3D-MANIFEST", version = 1, exporterVersion="5.8.3",runId=runId,
             structureVerified=false,geometryVerified=false,
             createdUtc = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             universeId = tostring(game.GameId), placeId = tostring(game.PlaceId),
@@ -9446,7 +9533,7 @@ local KittyModelBulk = (function()
         assert(directory(folder),"Automatic model folder unavailable")
         local rootOnly=nameOf(object):lower()=="resources" or o.rootOnly==true
         local plan=rootOnly and integrity.planResourceRoots(object) or nil
-        local doc={format="KITTY-3D-MANIFEST",version=1,exporterVersion="5.8.2",source="automatic_single_object",
+        local doc={format="KITTY-3D-MANIFEST",version=1,exporterVersion="5.8.3",source="automatic_single_object",
             sourcePath=o.sourcePath,derivation=o.derivation,models={},summary={discovered=1,processed=1},
             structureVerified=false,geometryVerified=false}
         local state,location,native=saveOne(object,safe(nameOf(object))..".rbxm",folder,owner~=nil or o.localAvatar==true,
@@ -9738,10 +9825,11 @@ end)()
 
 -- KITTY_TEST_BEGIN asset_resolver
 local KittyAssetResolver = (function()
--- Dependencies already observed by the client: anonymous, bounded HTTP + exact readback.
+-- Dependencies already observed by the client: bounded HTTP + exact readback.
 -- Image checks inspect containers, not decoded pixels. Mesh bytes remain opaque.
--- No credentials are read and no arbitrary URLs or undiscovered IDs are requested.
-local A = {version="1.0.0"}
+-- Optional credentials are supplied explicitly through a callback, never discovered.
+-- Derived image IDs come only from bounded static Decal XML; no arbitrary URLs are fetched.
+local A = {version="1.2.0"}
 local function finite(n) return type(n)=="number" and n==n and n>-math.huge and n<math.huge end
 local function idOf(v)
     if type(v)=="number" then
@@ -9755,13 +9843,36 @@ local function short(v) return tostring(v):gsub("[%z\1-\31\127]"," "):sub(1,240)
 local function be32(s,p) local a,b,c,d=s:byte(p,p+3);return a*16777216+b*65536+c*256+d end
 local function le32(s,p) local a,b,c,d=s:byte(p,p+3);return a+b*256+c*65536+d*16777216 end
 local function be16(s,p) local a,b=s:byte(p,p+1);return a*256+b end
-local function adler(s)
-    local a,b=1,0
+local function adler(s,hooks)
+    local a,b,nextPause=1,0,1024*1024
+    local function stopped()
+        if not hooks or not hooks.isCancelled then return false end
+        local ok,value=pcall(hooks.isCancelled)
+        return not ok or value==true
+    end
+    if stopped() then return nil,"cancelled" end
     for start=1,#s,5552 do
         for i=start,math.min(start+5551,#s) do a+=s:byte(i);b+=a end
         a%=65521;b%=65521
+        if start+5551>=nextPause then
+            if hooks and hooks.yield then
+                local ok=pcall(hooks.yield)
+                if not ok then return nil,"digest_yield_failed" end
+            end
+            if stopped() then return nil,"cancelled" end
+            nextPause+=1024*1024
+        end
     end
+    if stopped() then return nil,"cancelled" end
     return string.format("%08x",b*65536+a)
+end
+function A.digest(body,hooks)
+    if type(body)~="string" then return nil,"body_not_string" end
+    if hooks~=nil and (type(hooks)~="table" or hooks.isCancelled~=nil and type(hooks.isCancelled)~="function"
+        or hooks.yield~=nil and type(hooks.yield)~="function") then return nil,"invalid_options" end
+    local value,why=adler(body,hooks)
+    if not value then return nil,why end
+    return {algorithm="adler32",encoding="hex",value=value,cryptographic=false}
 end
 local function png(s)
     if #s<57 or s:sub(1,8)~="\137PNG\13\10\26\10" then return nil,"invalid_png_signature" end
@@ -9839,24 +9950,51 @@ local function jpeg(s)
     return nil,"jpeg_missing_scan"
 end
 
+-- FileMesh header recognition preserves raw bytes; it is not a geometry parser.
+-- Header versions: https://devforum.roblox.com/t/roblox-filemesh-format-specification/326114
+local MESH_HEADERS={["1.00"]=true,["1.01"]=true,["2.00"]=true,["3.00"]=true,["3.01"]=true,
+    ["4.00"]=true,["4.01"]=true,["5.00"]=true,["6.00"]=true,["7.00"]=true}
+local function mesh(body,metadataType)
+    if metadataType~=nil and metadataType~=4 then return nil,"asset_type_mismatch" end
+    local version=body:match("^version (%d+%.%d%d)\n")
+    if body:sub(1,8)=="version " and not version then return nil,"mesh_version_header_invalid" end
+    if #body<32 then return nil,"mesh_error_or_short_payload" end
+    if version and MESH_HEADERS[version] then
+        return {format="roblox_mesh",extension="mesh",meshVersion=version,
+            validation="roblox_filemesh_version_header_only",assetTypeConfirmed=metadataType==4,
+            decoded=false,geometryValidated=false,structureValidated=false}
+    end
+    -- A known Mesh asset type is provenance evidence, not a geometry decoder.
+    if metadataType~=4 then return nil,version and "unsupported_mesh_version" or "mesh_type_not_confirmed" end
+    local start=body:sub(1,512):gsub("^\239\187\191",""):gsub("^%s+","")
+    local prefix=start:sub(1,1)
+    if prefix=="" or prefix=="<" or prefix=="{" or prefix=="[" then return nil,"mesh_error_or_short_payload" end
+    if body:sub(1,8)=="\137PNG\13\10\26\10" or body:sub(1,2)=="\255\216"
+        or body:sub(1,4)=="RIFF" or body:sub(1,4)=="OggS" or body:sub(1,4)=="fLaC"
+        or body:sub(1,3)=="ID3" or body:sub(1,3)=="GIF" then return nil,"mesh_non_mesh_container" end
+    -- Unknown printable responses are often plain-text delivery errors. Known
+    -- text FileMesh versions were handled above; a future version stays opaque.
+    if not version and not start:find("[%z\1-\8\11\12\14-\31\127-\255]") then return nil,"mesh_unrecognized_text_payload" end
+    return {format="opaque_mesh",extension="mesh.bin",meshVersion=version,
+        validation="official_mesh_type_and_byte_preservation_only",assetTypeConfirmed=true,
+        decoded=false,geometryValidated=false,structureValidated=false}
+end
+
 function A.validatePayload(body,kind,maxBytes,metadataType)
     if type(body)~="string" then return nil,"body_not_string" end
     if #body==0 then return nil,"empty_body" end
-    if #body>(maxBytes or 32*1024*1024) then return nil,"body_over_limit" end
+    maxBytes=maxBytes or 32*1024*1024
+    if not finite(maxBytes) or maxBytes<1 or maxBytes>128*1024*1024 or maxBytes%1~=0 then return nil,"invalid_limit" end
+    if #body>maxBytes then return nil,"body_over_limit" end
+    if metadataType~=nil and (not finite(metadataType) or metadataType<1 or metadataType%1~=0) then return nil,"invalid_asset_type" end
     if kind=="image" then
+        if metadataType~=nil and metadataType~=1 and metadataType~=13 then return nil,"asset_type_mismatch" end
         if body:sub(1,8)=="\137PNG\13\10\26\10" then return png(body) end
         if body:sub(1,2)=="\255\216" then return jpeg(body) end
         if body:sub(1,4)=="RIFF" then return webp(body) end
         return nil,"unsupported_image_container"
     elseif kind=="mesh" then
-        -- A known Mesh asset type is evidence of provenance, not a geometry decoder.
-        if metadataType~=4 then return nil,"mesh_type_not_confirmed" end
-        local start=body:match("^%s*(.*)") or body
-        if #body<32 or start:sub(1,1)=="<" or start:sub(1,1)=="{" or start:sub(1,1)=="[" then
-            return nil,"mesh_error_or_short_payload"
-        end
-        return {format="opaque_mesh",extension="mesh.bin",validation="official_mesh_type_and_byte_preservation_only",
-            decoded=false,geometryValidated=false}
+        return mesh(body,metadataType)
     end
     return nil,"unsupported_kind"
 end
@@ -9878,38 +10016,182 @@ local function folderPath(s)
     for p in s:gmatch("[^/]+") do if p=="." or p==".." then return nil end end
     return s:gsub("/+","/"):gsub("/$","")
 end
+-- Decode only the static texture reference in a single type-13 Decal wrapper.
+-- This bounded tokenizer does not instantiate XML, resolve entities, or execute code.
+-- Content/ContentId shapes: https://dom.rojo.space/xml.html#content
+local function xmlAttributes(raw)
+    local attrs,count={},0
+    while not raw:match("^%s*$") do
+        local name,_,value,after=raw:match("^%s+([%a_][%w_:%.%-]*)%s*=%s*([\"'])(.-)%2()")
+        if not name or attrs[name]~=nil or value:find("[<&]") then return nil end
+        count+=1;if count>32 then return nil end
+        attrs[name]=value;raw=raw:sub(after)
+    end
+    return attrs
+end
+local function decalTexture(body)
+    if #body>256*1024 then return nil,"decal_xml_over_limit" end
+    if body:find("[%z\1-\8\11\12\14-\31]") or utf8.len(body)==nil then return nil,"decal_xml_encoding" end
+    local xml=body:gsub("^\239\187\191","")
+    if xml:find("<!",1,true) then return nil,"decal_xml_markup_not_supported" end
+    local declaration=xml:match("^%s*<%?xml(.-)%?>")
+    if declaration then
+        local attrs=xmlAttributes(declaration)
+        if not attrs or attrs.version~="1.0" or attrs.encoding and attrs.encoding:lower()~="utf-8"
+            or attrs.standalone and attrs.standalone~="yes" and attrs.standalone~="no" then return nil,"decal_xml_declaration" end
+        for name in pairs(attrs) do if name~="version" and name~="encoding" and name~="standalone" then return nil,"decal_xml_declaration" end end
+        xml=xml:gsub("^%s*<%?xml.-%?>","",1)
+    end
+    if xml:find("<?",1,true) then return nil,"decal_xml_markup_not_supported" end
+    local p,nodes,items,root,stack=1,0,0,nil,{}
+    while p<=#xml do
+        local first=xml:find("<",p,true) or #xml+1
+        local value=xml:sub(p,first-1);local parent=stack[#stack]
+        if value:find("%S") then
+            if not parent then return nil,"decal_xml_outside_root" end
+            parent.nonWhitespace=true
+        end
+        if parent and (parent.name=="url" or parent.name=="uri") then
+            parent.text=(parent.text or "")..value
+            if #parent.text>512 then return nil,"decal_texture_uri_over_limit" end
+        end
+        if first>#xml then break end
+        local last=xml:find(">",first+1,true)
+        if not last or last-first>4096 then return nil,"decal_xml_tag_bounds" end
+        local inside=xml:sub(first+1,last-1)
+        local closing=inside:match("^/([%a_][%w_:%.%-]*)%s*$")
+        if closing then
+            if not parent or parent.name~=closing then return nil,"decal_xml_unbalanced" end
+            stack[#stack]=nil
+        else
+            local selfClosing=inside:sub(-1)=="/"
+            if selfClosing then inside=inside:sub(1,-2) end
+            local name,raw=inside:match("^([%a_][%w_:%.%-]*)(.*)$")
+            local attrs=name and xmlAttributes(raw)
+            if not attrs then return nil,"decal_xml_attributes" end
+            if name=="ProtectedString" or attrs.name=="Source" then return nil,"decal_xml_script_content" end
+            if name=="Item" then
+                items+=1
+                if items>1 or attrs.class~="Decal" then return nil,"decal_xml_ambiguous_item" end
+            end
+            nodes+=1;if nodes>2048 or #stack>=16 then return nil,"decal_xml_structure_limit" end
+            local node={name=name,attrs=attrs,children={}}
+            if parent then parent.children[#parent.children+1]=node
+            elseif root then return nil,"decal_xml_multiple_roots"
+            else root=node end
+            if not selfClosing then stack[#stack+1]=node end
+        end
+        p=last+1
+    end
+    if #stack~=0 then return nil,"decal_xml_unbalanced" end
+    if not root or root.name~="roblox" or root.attrs.version~="4" or root.nonWhitespace then return nil,"decal_xml_root" end
+    local item
+    for _,node in ipairs(root.children) do
+        if node.name=="Item" then
+            if item or node.attrs.class~="Decal" then return nil,"decal_xml_ambiguous_item" end
+            item=node
+        elseif (node.name~="External" and node.name~="Meta") or #node.children>0 then return nil,"decal_xml_root_child" end
+    end
+    if not item or item.nonWhitespace or #item.children~=1 or item.children[1].name~="Properties" then return nil,"decal_xml_item_structure" end
+    local properties=item.children[1]
+    if next(properties.attrs) or properties.nonWhitespace then return nil,"decal_xml_properties" end
+    local texture,property
+    for _,node in ipairs(properties.children) do
+        local name=node.attrs.name
+        if node.name=="Item" or name=="Source" then return nil,"decal_xml_script_content" end
+        if name=="Texture" or name=="TextureContent" then
+            if texture then return nil,"decal_texture_ambiguous" end
+            if node.name~="Content" and node.name~="ContentId" then return nil,"decal_texture_property_type" end
+            texture,property=node,name
+        end
+    end
+    if not texture then return nil,"decal_texture_missing" end
+    if texture.nonWhitespace or #texture.children~=1 then return nil,"decal_texture_ambiguous" end
+    local leaf=texture.children[1]
+    if #leaf.children~=0 or next(leaf.attrs) or (property=="Texture" and leaf.name~="url")
+        or (property=="TextureContent" and (texture.name~="Content" or leaf.name~="uri")) then return nil,"decal_texture_non_uri" end
+    local uri=(leaf.text or ""):gsub("^%s+",""):gsub("%s+$","")
+    if uri:find("&",1,true) then return nil,"decal_xml_entity_not_supported" end
+    local id=uri:match("^rbxassetid://(%d+)$")
+    if not id then
+        local host,value=uri:match("^https?://([^/]+)/asset/?%?id=(%d+)$")
+        if host and (host:lower()=="www.roblox.com" or host:lower()=="roblox.com") then id=value end
+    end
+    id=idOf(id)
+    if not id then return nil,"decal_texture_uri_not_allowed" end
+    return id,property
+end
 function A.new(deps,scannedRefs)
-    deps=deps or {};local allowed={};local M={}
-    for _,r in ipairs(scannedRefs or {}) do
+    deps=type(deps)=="table" and deps or {};local allowed={};local M={}
+    for _,r in ipairs(type(scannedRefs)=="table" and scannedRefs or {}) do
         if type(r)=="table" then
             local id=idOf(r.assetId)
             if id and (r.kind=="image" or r.kind=="mesh") then allowed[r.kind..":"..id]=true end
         end
     end
     function M.resolve(ref,folder,opts)
-        opts=opts or {};ref=type(ref)=="table" and ref or {}
+        local invalidOptions=opts~=nil and type(opts)~="table"
+        opts=type(opts)=="table" and opts or {};ref=type(ref)=="table" and ref or {}
         local id,kind=idOf(ref.assetId),ref.kind
         local row={assetId=id,kind=kind,status="metadata_only",downloadRequested=opts.enabled==true,
             attempts={},credentialsSupplied=false,stored=false,visualValidation="not_tested"}
+        local apiKey
         local function finish(status,why) row.status=status;if why then row.error=short(why) end;return row end
+        local function externalError()return "native_operation_failed"end
+        if invalidOptions or opts.isCancelled~=nil and type(opts.isCancelled)~="function" then return finish("invalid_options") end
         if not id or not allowed[tostring(kind)..":"..id] then return finish("not_in_scan") end
         if opts.enabled~=true then return row end
         local dest=folderPath(folder);if not dest then return finish("invalid_output_path") end
         local maxBytes=opts.maxBytes or 32*1024*1024
         if not finite(maxBytes) or maxBytes<32 or maxBytes>128*1024*1024 or maxBytes%1~=0 then return finish("invalid_limit") end
+        local maxRequests=opts.maxRequests or 3
+        if not finite(maxRequests) or maxRequests<1 or maxRequests>5 or maxRequests%1~=0 then return finish("invalid_limit") end
+        for _,name in ipairs({"writefile","readfile","isfile","isfolder","makefolder"}) do
+            if type(deps[name])~="function" then return finish("storage_unavailable",name) end
+        end
         if type(deps.request)~="function" then return finish("request_unavailable") end
-        local function cancelled() return opts.isCancelled and opts.isCancelled()==true end
-        local url,host,stage="https://assetdelivery.roblox.com/v2/assetId/"..id,"assetdelivery.roblox.com","lookup"
+        local function cancelled()
+            if not opts.isCancelled then return false end
+            local ok,value=pcall(opts.isCancelled)
+            if not ok then row.cancellationCallbackFailed=true;return true end
+            return value==true
+        end
+        if cancelled() then return finish("cancelled") end
+        if deps.getApiKey~=nil then
+            if type(deps.getApiKey)~="function" then return finish("credential_provider_unavailable") end
+            local ok,value=pcall(deps.getApiKey)
+            if not ok then return finish("credential_provider_error") end
+            if value~=nil and value~="" then
+                if type(value)~="string" or #value>8192 or value:find("[^\33-\126]") then return finish("invalid_credential") end
+                apiKey=value
+            end
+        end
+        row.authenticationMode=apiKey and "open_cloud_api_key" or "anonymous"
+        local function lookup(assetId)
+            if apiKey then return "https://apis.roblox.com/asset-delivery-api/v1/assetId/"..assetId,"apis.roblox.com" end
+            return "https://assetdelivery.roblox.com/v2/assetId/"..assetId,"assetdelivery.roblox.com"
+        end
+        local url,host=lookup(id);local stage="lookup"
+        local currentId,derived=id,false
         local seen,metadataType,body,info={},nil,nil,nil
-        for _=1,3 do
+        for requestIndex=1,5 do
+            if requestIndex>maxRequests then break end
             if cancelled() then return finish("cancelled") end
             if seen[url] then return finish("redirect_loop") end;seen[url]=true
-            local ok,response=pcall(deps.request,{Url=url,Method="GET",Headers={Accept="application/json, image/*, application/octet-stream"},Cookies={}})
+            local headers={Accept="application/json, image/*, application/octet-stream"}
+            if apiKey and stage=="lookup" and host=="apis.roblox.com" then
+                headers["x-api-key"]=apiKey;row.credentialsSupplied=true
+            end
+            local ok,response=pcall(deps.request,{Url=url,Method="GET",Headers=headers,Cookies={}})
             if cancelled() then return finish("cancelled") end
-            if not ok then return finish("request_error",response) end
-            if type(response)~="table" or not finite(response.StatusCode) or response.StatusCode%1~=0 or type(response.Body)~="string" then return finish("invalid_response") end
+            -- Native exceptions may echo request headers. Never serialize them.
+            if not ok then return finish("request_error","native_request_failed") end
+            if type(response)~="table" or not finite(response.StatusCode) or response.StatusCode<100 or response.StatusCode>599
+                or response.StatusCode%1~=0 then return finish("invalid_response") end
             local code=response.StatusCode;local received=response.Body
-            row.attempts[#row.attempts+1]={stage=stage,host=host,statusCode=code,bytes=#received}
+            if received==nil and code~=200 then received="" end
+            if type(received)~="string" then return finish("invalid_response") end
+            row.attempts[#row.attempts+1]={stage=stage,host=host,assetId=currentId,statusCode=code,bytes=#received}
             if code==401 or code==403 then row.statusCode=code;return finish("authorization_required") end
             if code==429 then row.statusCode=code;return finish("rate_limited") end
             if code>=500 then row.statusCode=code;return finish("server_error") end
@@ -9919,18 +10201,45 @@ function A.new(deps,scannedRefs)
                 url,host,stage=nextUrl,nextHost,"content"
             elseif code~=200 or response.Success==false then row.statusCode=code;return finish("http_rejected")
             else
-                local declared=tonumber(header(response.Headers,"content-length"))
+                local length=header(response.Headers,"content-length")
+                local declared=(type(length)=="string" or type(length)=="number") and tonumber(length) or nil
                 if #received>maxBytes or declared and declared>maxBytes then return finish("body_over_limit") end
                 local found,reason=A.validatePayload(received,kind,maxBytes,metadataType)
                 if found then body,info=received,found;break end
+                local looksXml=received:sub(1,128):gsub("^\239\187\191",""):match("^%s*<")~=nil
+                if kind=="image" and (metadataType==13 or metadataType==nil and looksXml) then
+                    local nextId,property=decalTexture(received)
+                    if not nextId then return finish("decal_texture_unresolved",property) end
+                    if derived then return finish("decal_hop_limit") end
+                    if nextId==id then return finish("decal_dependency_loop") end
+                    local confirmedType=metadataType==13
+                    row.originalAssetId=id;row.resolvedAssetId=nextId
+                    row.resolutionChain={{assetId=id,assetTypeId=metadataType,assetTypeConfirmed=confirmedType,
+                        source=confirmedType and "assetdelivery_metadata" or "bounded_decal_xml",className="Decal"},
+                        {assetId=nextId,sourceAssetId=id,source="static_decal_xml",property=property}}
+                    row.decalWrapper={assetId=id,assetTypeId=metadataType,assetTypeConfirmed=confirmedType,
+                        source="bounded_decal_xml",bytes=#received,digest=A.digest(received),
+                        validation="bounded_single_decal_static_texture_reference"}
+                    currentId,derived,metadataType=nextId,true,nil;row.assetTypeId=nil
+                    if opts.maxRequests==nil then maxRequests=5 end
+                    url,host=lookup(nextId);stage="lookup"
+                    continue
+                end
                 if stage~="lookup" then return finish("payload_rejected",reason) end
                 if #received>1024*1024 or type(deps.jsonDecode)~="function" then return finish("lookup_unreadable",reason) end
                 local decoded,meta=pcall(deps.jsonDecode,received)
                 if not decoded or type(meta)~="table" then return finish("payload_rejected",reason) end
                 if type(meta.errors)=="table" and next(meta.errors) then return finish("asset_delivery_error") end
-                metadataType=tonumber(meta.assetTypeId)
-                if metadataType~=nil and metadataType~=(kind=="image" and 1 or 4) then return finish("asset_type_mismatch") end
-                if kind=="mesh" and metadataType~=4 then return finish("mesh_type_not_confirmed") end
+                if meta.assetTypeId~=nil then
+                    local value=meta.assetTypeId
+                    metadataType=(type(value)=="number" or type(value)=="string") and tonumber(value) or nil
+                    if not finite(metadataType) or metadataType%1~=0 then return finish("asset_type_mismatch") end
+                    row.assetTypeId=metadataType
+                    if row.resolutionChain then row.resolutionChain[#row.resolutionChain].assetTypeId=metadataType end
+                end
+                if kind=="image" and metadataType==13 then
+                    if derived then return finish("decal_hop_limit") end
+                elseif metadataType~=nil and metadataType~=(kind=="image" and 1 or 4) then return finish("asset_type_mismatch") end
                 local nextUrl,nextHost
                 if type(meta.location)=="string" then nextHost=cdn(meta.location);if nextHost then nextUrl=meta.location end end
                 if not nextUrl and type(meta.locations)=="table" then
@@ -9944,11 +10253,11 @@ function A.new(deps,scannedRefs)
             end
         end
         if not body then return finish("request_limit") end
-        row.bytes=#body;row.payload=info;row.digest={algorithm="adler32",encoding="hex",value=adler(body),cryptographic=false}
+        row.bytes=#body;row.payload=info
+        local digest,why=A.digest(body,{isCancelled=cancelled,yield=deps.yield})
+        if not digest then return finish(why=="cancelled" and "cancelled" or "digest_error",why) end
+        row.digest=digest
         if cancelled() then return finish("cancelled") end
-        for _,name in ipairs({"writefile","readfile","isfile","isfolder","makefolder"}) do
-            if type(deps[name])~="function" then return finish("storage_unavailable",name) end
-        end
         local ready,why=pcall(function()
             local current=""
             for part in dest:gmatch("[^/]+") do
@@ -9957,7 +10266,7 @@ function A.new(deps,scannedRefs)
                 assert(deps.isfolder(current)==true,"Folder readback failed")
             end
         end)
-        if not ready then return finish("folder_error",why) end
+        if not ready then return finish("folder_error",externalError()) end
         local path=dest.."/"..id.."_"..row.digest.value.."."..info.extension
         if cancelled() then return finish("cancelled") end
         local checked,exists=pcall(deps.isfile,path)
@@ -9968,7 +10277,7 @@ function A.new(deps,scannedRefs)
             row.reused=true
         else
             local written,result=pcall(deps.writefile,path,body)
-            if not written or result==false then return finish("write_error",result) end
+            if not written or result==false then return finish("write_error",externalError()) end
             row.file=path
             if cancelled() then return finish("cancelled") end
             local read,copy=pcall(deps.readfile,path)
@@ -9986,6 +10295,1076 @@ return A
 
 end)()
 -- KITTY_TEST_END asset_resolver
+
+-- KITTY_TEST_BEGIN vfx_mesh_obj
+AnimationExport.convertVfxMesh = (function()
+-- Pure, bounded FileMesh -> static OBJ conversion. No IO, HTTP or engine calls.
+-- Keep the verified original FileMesh alongside this derivative.
+-- Layout references: krakow10/rbx_mesh/src/mesh/v1.rs through v4.rs (MIT),
+-- and MaximumADHD's FileMesh specification. See SOURCE_NOTES.md.
+local M = {version="1.0.0"}
+local CAPS = {maxInputBytes=32*1024*1024, maxOutputBytes=32*1024*1024,
+    maxVertices=200000, maxFaces=400000, maxBones=4096,
+    maxSubsets=16384, maxLodOffsets=1024, maxBoneNameBytes=1024*1024}
+
+local function fail(status, code, message)
+    error({meshConversionFailure=true, status=status, code=code, error=message}, 0)
+end
+local function finite(value)
+    return type(value)=="number" and value==value and value>-math.huge and value<math.huge
+end
+
+function M.convert(raw, options, hooks)
+    local opts, h = options or {}, hooks or {}
+    local ok, output, metadata = pcall(function()
+        if type(raw)~="string" then fail("invalid", "input_type", "FileMesh deve ser uma string de bytes.") end
+        if type(opts)~="table" or type(h)~="table" then fail("invalid", "options", "Opcoes de conversao invalidas.") end
+        local limits = {}
+        for name, cap in pairs(CAPS) do
+            local value = opts[name]
+            if value == nil then value=cap end
+            if not finite(value) or value<1 or value%1~=0 then
+                fail("invalid", "options", "Limite invalido: "..name)
+            end
+            limits[name]=math.min(value, cap)
+        end
+        if #raw>limits.maxInputBytes then fail("limit_exceeded", "input_bytes", "FileMesh excede o limite de bytes de entrada.") end
+
+        local clock = type(h.now)=="function" and h.now or os.clock
+        local lastYield = clock()
+        local polls = 0
+        local function poll(force)
+            polls += 1
+            if not force and polls%256~=0 then return end
+            if type(h.isCancelled)=="function" and h.isCancelled() then
+                fail("cancelled", "cancelled", "Conversao OBJ cancelada; preserve o FileMesh original.")
+            end
+            local now = clock()
+            if now-lastYield>=0.008 then
+                local pause = type(h.yield)=="function" and h.yield or h.wait
+                if type(pause)=="function" then pause() end
+                lastYield=clock()
+                if type(h.isCancelled)=="function" and h.isCancelled() then
+                    fail("cancelled", "cancelled", "Conversao OBJ cancelada; preserve o FileMesh original.")
+                end
+            end
+        end
+        poll(true)
+        local function need(position, length)
+            if position<1 or length<0 or position+length-1>#raw then
+                fail("invalid", "truncated", "FileMesh truncado.")
+            end
+        end
+        local function u8(position)
+            need(position, 1)
+            return string.byte(raw, position)
+        end
+        local function u16(position)
+            need(position, 2)
+            local a,b=string.byte(raw, position, position+1)
+            return a+b*256
+        end
+        local function u32(position)
+            need(position, 4)
+            local a,b,c,d=string.byte(raw, position, position+3)
+            return a+b*256+c*65536+d*16777216
+        end
+        local function f32(position)
+            local bits=u32(position)
+            local exponent=math.floor(bits/8388608)%256
+            local mantissa=bits%8388608
+            if exponent==255 then fail("invalid", "nonfinite_float", "FileMesh contem float NaN ou infinito.") end
+            local value
+            if exponent==0 then value=mantissa*2^-149
+            else value=(1+mantissa/8388608)*2^(exponent-127) end
+            return bits>=2147483648 and -value or value
+        end
+
+        need(1,13)
+        if raw:sub(1,8)~="version " or raw:sub(13,13)~="\n" then
+            fail("invalid", "signature", "Cabecalho FileMesh invalido.")
+        end
+        local version=raw:sub(9,12)
+        local textMesh=version=="1.00" or version=="1.01"
+        if not textMesh and version~="2.00" and version~="3.00" and version~="3.01"
+            and version~="4.00" and version~="4.01" then
+            fail("unsupported", "mesh_version", "Conversao OBJ nao implementada para FileMesh "..version..".")
+        end
+        local info = {format="obj", status="converted", converterVersion=M.version, meshVersion=version, static=true,
+            convertedGeometry="static_positions_normals_uv_topology", selectedLOD=0,
+            engineValidated=false, rawPreservationRequired=true, sourceBytes=#raw,
+            omissions={}, notIncluded={"instance_transforms", "texture_and_material_bindings"},
+            normalPolicy="finite_nonzero_source_values_unchanged",
+            uvPolicy=textMesh and "v1_v_corrected_to_1_minus_v" or "source_uv_unchanged",
+            positionScale=version=="1.00" and 0.5 or 1}
+        local vertexCount, faceCount, vertexSize, vertexStart, faceStart, lodStart
+        local lodCount, boneCount, boneNamesBytes, subsetCount = 0,0,0,0
+        local cursor = 14
+        if textMesh then
+            local ending = raw:find("\n", cursor, true)
+            if not ending or ending-cursor>32 then fail("invalid", "face_count", "Contagem ASCII de faces invalida.") end
+            local count=raw:sub(cursor, ending-1):match("^%s*(%d+)%s*$")
+            faceCount=count and tonumber(count)
+            if not finite(faceCount) then fail("invalid", "face_count", "Contagem ASCII de faces invalida.") end
+            vertexCount=faceCount*3
+            cursor=ending+1
+            table.insert(info.omissions, "unused_texture_w")
+        else
+            local headerSize=u16(14)
+            if version=="2.00" then
+                if headerSize~=12 then fail("unsupported", "header_size", "Cabecalho v2 desconhecido.") end
+                vertexSize=u8(16)
+                if u8(17)~=12 then fail("unsupported", "face_size", "Registro de face desconhecido.") end
+                vertexCount,faceCount=u32(18),u32(22)
+            elseif version=="3.00" or version=="3.01" then
+                if headerSize~=16 then fail("unsupported", "header_size", "Cabecalho v3 desconhecido.") end
+                vertexSize=u8(16)
+                if u8(17)~=12 or u16(18)~=4 then fail("unsupported", "record_size", "Registro v3 desconhecido.") end
+                lodCount,vertexCount,faceCount=u16(20),u32(22),u32(26)
+            else
+                if headerSize~=24 then fail("unsupported", "header_size", "Cabecalho v4 desconhecido.") end
+                need(14,24)
+                vertexSize=40
+                info.lodType=u16(16)
+                vertexCount,faceCount=u32(18),u32(22)
+                lodCount,boneCount=u16(26),u16(28)
+                boneNamesBytes,subsetCount=u32(30),u16(34)
+                info.highQualityLODCount=u8(36)
+            end
+            if vertexSize~=36 and vertexSize~=40 then fail("unsupported", "vertex_size", "Registro de vertice desconhecido.") end
+            if lodCount>limits.maxLodOffsets or boneCount>limits.maxBones
+                or subsetCount>limits.maxSubsets or boneNamesBytes>limits.maxBoneNameBytes then
+                fail("limit_exceeded", "auxiliary_counts", "Tabelas auxiliares excedem o limite de conversao.")
+            end
+            vertexStart=14+headerSize
+            table.insert(info.omissions, "tangents_or_legacy_texture_w")
+            if vertexSize==40 then table.insert(info.omissions, "vertex_colors") end
+            if boneCount>0 then
+                table.insert(info.omissions, "skinning_envelopes")
+                table.insert(info.omissions, "bone_hierarchy_and_transforms")
+            end
+            if subsetCount>0 then table.insert(info.omissions, "skinning_subsets") end
+        end
+        if vertexCount<1 or faceCount<1 then fail("invalid", "empty_mesh", "FileMesh sem vertices ou faces.") end
+        if vertexCount>limits.maxVertices or faceCount>limits.maxFaces then
+            fail("limit_exceeded", "geometry_counts", "Vertices ou faces excedem o limite de conversao.")
+        end
+
+        local selectedFaces=faceCount
+        if not textMesh then
+            faceStart=vertexStart+vertexCount*vertexSize+(boneCount>0 and vertexCount*8 or 0)
+            lodStart=faceStart+faceCount*12
+            local boneStart=lodStart+lodCount*4
+            local namesStart=boneStart+boneCount*60
+            local subsetStart=namesStart+boneNamesBytes
+            local expectedBytes=subsetStart+subsetCount*72-1
+            if expectedBytes~=#raw then fail("invalid", "payload_length", "Tamanho FileMesh diverge dos registros declarados.") end
+            if lodCount==1 then fail("invalid", "lod_offsets", "LOD sem intervalo de faces completo.") end
+            local previous=0
+            for i=1,lodCount do
+                local offset=u32(lodStart+(i-1)*4)
+                if offset>faceCount or offset<previous or (i==1 and offset~=0)
+                    or (i==lodCount and offset~=faceCount) then
+                    fail("invalid", "lod_offsets", "Intervalo LOD invalido.")
+                end
+                if i==2 then selectedFaces=offset end
+                previous=offset
+                poll()
+            end
+            if selectedFaces<1 then fail("invalid", "empty_lod0", "LOD0 sem faces.") end
+            -- Auxiliary records stay in the raw file. Validate their stored bounds
+            -- so a malformed declaration cannot shift the geometry offsets.
+            for i=0,boneCount-1 do
+                local position=boneStart+i*60
+                local nameOffset=u32(position)
+                if nameOffset>=boneNamesBytes then fail("invalid", "bone_name", "Offset de nome de bone invalido.") end
+                local name=raw:sub(namesStart+nameOffset,math.min(namesStart+boneNamesBytes-1,namesStart+nameOffset+4095))
+                if not name:find("\0",1,true) then fail("invalid", "bone_name", "Nome de bone sem terminador dentro do limite.") end
+                for delta=4,6,2 do
+                    local parent=u16(position+delta)
+                    if parent~=65535 and parent>=boneCount then fail("invalid", "bone_parent", "Indice de bone pai invalido.") end
+                end
+                for delta=8,56,4 do f32(position+delta) end
+                poll()
+            end
+            for i=0,subsetCount-1 do
+                local position=subsetStart+i*72
+                if u32(position)+u32(position+4)>faceCount or u32(position+8)+u32(position+12)>vertexCount then
+                    fail("invalid", "subset_range", "Intervalo de subset invalido.")
+                end
+                local count=u32(position+16)
+                if count>26 then fail("invalid", "subset_bones", "Subset tem mais de 26 bones.") end
+                for j=0,count-1 do
+                    if u16(position+20+j*2)>=boneCount then fail("invalid", "subset_bones", "Bone de subset invalido.") end
+                end
+                poll()
+            end
+        end
+
+        info.vertexCount,info.sourceFaceCount,info.faceCount=vertexCount,faceCount,selectedFaces
+        info.lodOffsetCount,info.omittedFaces=lodCount,faceCount-selectedFaces
+        info.boneCount,info.subsetCount=boneCount,subsetCount
+        if selectedFaces<faceCount then table.insert(info.omissions, "additional_lods") end
+        info.counts={vertices=vertexCount, sourceFaces=faceCount, faces=selectedFaces,
+            bones=boneCount, lodOffsets=lodCount, subsets=subsetCount}
+        local fragments, lines, batchBytes, outputBytes = {},{},0,0
+        local function emit(line)
+            outputBytes += #line
+            if outputBytes>limits.maxOutputBytes then fail("limit_exceeded", "output_bytes", "OBJ excede o limite de bytes de saida.") end
+            lines[#lines+1]=line
+            batchBytes += #line
+            if batchBytes>=65536 then
+                fragments[#fragments+1]=table.concat(lines)
+                lines={};batchBytes=0
+            end
+        end
+        emit("# Kitty static FileMesh derivative; preserve the original .mesh\n")
+        emit("# version "..version.."; LOD0 only; no material or instance transform binding\n")
+        emit("o KittyMesh\n")
+        local bounds={min={math.huge,math.huge,math.huge},max={-math.huge,-math.huge,-math.huge}}
+        local function scalar(text)
+            if #text>64 or not text:match("^%s*[%+%-]?[%d%.]+[eE]?[%+%-]?%d*%s*$") then
+                fail("invalid", "ascii_number", "Numero ASCII invalido.")
+            end
+            local value=tonumber(text)
+            if not finite(value) then fail("invalid", "ascii_number", "Numero ASCII nao finito.") end
+            return value
+        end
+        local function triple()
+            local piece=raw:sub(cursor,cursor+255)
+            local _,ending,a,b,c=piece:find("^%s*%[([^,%[%]]+),([^,%[%]]+),([^,%[%]]+)%]")
+            if not ending then fail("invalid", "ascii_vertex", "Tupla ASCII ausente ou extensa demais.") end
+            cursor += ending
+            return scalar(a),scalar(b),scalar(c)
+        end
+        for i=0,vertexCount-1 do
+            local x,y,z,nx,ny,nz,u,v
+            if textMesh then
+                x,y,z=triple();nx,ny,nz=triple()
+                u,v=triple()
+                x*=info.positionScale;y*=info.positionScale;z*=info.positionScale
+                v=1-v
+            else
+                local position=vertexStart+i*vertexSize
+                x,y,z=f32(position),f32(position+4),f32(position+8)
+                nx,ny,nz=f32(position+12),f32(position+16),f32(position+20)
+                u,v=f32(position+24),f32(position+28)
+            end
+            if nx==0 and ny==0 and nz==0 then fail("invalid", "zero_normal", "Vertice tem normal nula; conversao nao inventa normal.") end
+            for axis,value in ipairs({x,y,z}) do
+                bounds.min[axis]=math.min(bounds.min[axis],value)
+                bounds.max[axis]=math.max(bounds.max[axis],value)
+            end
+            emit(string.format("v %.17g %.17g %.17g\n",x,y,z))
+            emit(string.format("vt %.17g %.17g\n",u,v))
+            emit(string.format("vn %.17g %.17g %.17g\n",nx,ny,nz))
+            poll()
+        end
+        if textMesh and not raw:sub(cursor):match("^%s*$") then fail("invalid", "ascii_trailing_data", "Dados ASCII adicionais nao reconhecidos.") end
+        for i=0,faceCount-1 do
+            local a,b,c
+            if textMesh then a,b,c=i*3,i*3+1,i*3+2
+            else
+                local position=faceStart+i*12
+                a,b,c=u32(position),u32(position+4),u32(position+8)
+            end
+            if a>=vertexCount or b>=vertexCount or c>=vertexCount then fail("invalid", "face_index", "Face aponta para vertice inexistente.") end
+            if i<selectedFaces then
+                a+=1;b+=1;c+=1
+                emit(string.format("f %d/%d/%d %d/%d/%d %d/%d/%d\n",a,a,a,b,b,b,c,c,c))
+            end
+            poll()
+        end
+        poll(true)
+        if #lines>0 then fragments[#fragments+1]=table.concat(lines) end
+        info.bytes=outputBytes
+        info.bounds=bounds
+        return table.concat(fragments),info
+    end)
+    if ok then return output,metadata end
+    if type(output)=="table" and output.meshConversionFailure then
+        output.meshConversionFailure=nil
+        output.engineValidated=false
+        return nil,output
+    end
+    return nil,{status="conversion_error",code="unexpected_error",error=tostring(output):sub(1,500),engineValidated=false}
+end
+
+return M
+
+end)().convert
+-- KITTY_TEST_END vfx_mesh_obj
+
+-- KITTY_TEST_BEGIN vfx_media
+AnimationExport.vfxMediaFactory = (function()
+-- Registers VFX references before serialization, then transfers media after snapshots.
+-- This module owns no tasks, Instances, globals, remote calls, or HTTP endpoints.
+-- Every network request still passes through the observed-ID asset resolver.
+local V={version="1.0.0",format="KITTY-VFX-MEDIA-MANIFEST",cacheFormat="KITTY-VFX-MEDIA-CACHE"}
+local MiB=1024*1024
+local SUCCESS={saved_readback_verified=true,saved_opaque_readback_verified=true}
+local PENDING={pending=true,pending_budget=true,cancelled=true,in_progress=true,metadata_only=true,bundle_not_saved=true,auth_required=true}
+local function finite(n)return type(n)=="number" and n==n and n>-math.huge and n<math.huge end
+local function integer(n,lo,hi)return finite(n) and n%1==0 and n>=lo and n<=hi end
+local function short(v)return tostring(v):gsub("[%z\1-\31\127]"," "):sub(1,300)end
+local function limit(o,name,default,lo,hi)
+    local n=o[name];if n==nil then n=default end
+    assert(integer(n,lo,hi),"Invalid media limit: "..name);return n
+end
+local function idOf(v)
+    if type(v)=="number" then
+        if not integer(v,1,9007199254740991)then return nil end
+        v=string.format("%.0f",v)
+    end
+    if type(v)~="string" or #v>20 or not v:match("^%d+$")then return nil end
+    v=v:gsub("^0+","");return v~="" and v or nil
+end
+local function kindOf(v)return (v=="image" or v=="texture")and"image"or v=="mesh"and"mesh"or nil end
+local function pathOf(s)
+    if type(s)~="string"or #s==0 or #s>2048 or s:sub(1,1)=="/"or s:find("[\\:%z\1-\31\127]")then return nil end
+    for part in s:gmatch("[^/]+")do if part=="."or part==".."then return nil end end
+    return s:gsub("/+","/"):gsub("/$","")
+end
+local function directoryFor(kind)return kind=="mesh"and"assets/meshes"or"assets/images"end
+local function digestOf(s,cooperate)
+    local a,b=1,0
+    for start=1,#s,5552 do
+        for i=start,math.min(start+5551,#s)do a+=s:byte(i);b+=a end
+        a%=65521;b%=65521
+        if cooperate and(start-1)%(5552*16)==0 and cooperate()==false then return nil end
+    end
+    return {algorithm="adler32",encoding="hex",value=string.format("%08x",b*65536+a),cryptographic=false}
+end
+local function copyDigest(d)
+    if type(d)~="table"or d.algorithm~="adler32"or d.encoding~="hex"or type(d.value)~="string"
+        or not d.value:match("^%x%x%x%x%x%x%x%x$")then return nil end
+    return {algorithm="adler32",encoding="hex",value=d.value:lower(),cryptographic=false}
+end
+local function copyPayload(p)
+    if type(p)~="table"then return nil end
+    local out={decoded=false,geometryValidated=false}
+    for _,key in ipairs({"format","extension","validation","meshVersion"})do
+        if type(p[key])=="string"and #p[key]<=120 then out[key]=p[key]end
+    end
+    for _,key in ipairs({"width","height"})do if integer(p[key],1,2147483647)then out[key]=p[key]end end
+    for _,key in ipairs({"crcChecked","entropyDecoded","structureValidated","assetTypeConfirmed"})do if type(p[key])=="boolean"then out[key]=p[key]end end
+    return out
+end
+local function compactCandidate(row)
+    if type(row)~="table"then return nil end
+    local id,kind=idOf(row.assetId),kindOf(row.kind)
+    if not id or not kind then return nil end
+    local out={key=kind..":"..id,assetId=id,kind=kind,status=type(row.status)=="string"and short(row.status)or"pending",
+        relativeFile=pathOf(row.relativeFile),bytes=row.bytes,digest=copyDigest(row.digest),payload=copyPayload(row.payload),
+        assetTypeId=(row.assetTypeId==4 or row.assetTypeId==1 or row.assetTypeId==13)and row.assetTypeId or nil,
+        statusCode=integer(row.statusCode,100,599)and row.statusCode or nil,
+        stored=row.stored==true,readbackVerified=row.readbackVerified==true,
+        error=row.error and short(row.error),reason=row.reason and short(row.reason)}
+    out.resolvedAssetId=idOf(row.resolvedAssetId)
+    out.originalAssetId=idOf(row.originalAssetId)
+    if type(row.resolutionChain)=="table"then
+        out.resolutionChain={}
+        for index,step in ipairs(row.resolutionChain)do
+            if index>5 then break end
+            if type(step)=="table"then
+                local clean={assetId=idOf(step.assetId),sourceAssetId=idOf(step.sourceAssetId),
+                    assetTypeId=integer(step.assetTypeId,1,100)and step.assetTypeId or nil}
+                if type(step.assetTypeConfirmed)=="boolean"then clean.assetTypeConfirmed=step.assetTypeConfirmed end
+                for _,key in ipairs({"property","parser","provenance","source","className"})do if type(step[key])=="string"and#step[key]<=120 then clean[key]=step[key]end end
+                out.resolutionChain[#out.resolutionChain+1]=clean
+            end
+        end
+    end
+    if type(row.decalWrapper)=="table"then
+        local wrapper=row.decalWrapper
+        out.decalWrapper={assetId=idOf(wrapper.assetId),assetTypeId=wrapper.assetTypeId==13 and 13 or nil,
+            bytes=integer(wrapper.bytes,1,MiB)and wrapper.bytes or nil,digest=copyDigest(wrapper.digest)}
+        if type(wrapper.assetTypeConfirmed)=="boolean"then out.decalWrapper.assetTypeConfirmed=wrapper.assetTypeConfirmed end
+        for _,key in ipairs({"source","validation"})do if type(wrapper[key])=="string"and #wrapper[key]<=120 then out.decalWrapper[key]=wrapper[key]end end
+    end
+    return out
+end
+
+function V.new(deps,options)
+    local d,o=deps or {},options or {}
+    local enabled=o.enabled~=false
+    local folder=pathOf(o.folder)
+    local cacheFolder=pathOf(o.sharedCacheFolder or o.cacheFolder)
+    if cacheFolder==folder then cacheFolder=nil end
+    local maxAssets=limit(o,"maxAssets",10000,1,100000)
+    local limits={maxAssets=maxAssets,maxTrackedAssets=limit(o,"maxTrackedAssets",math.min(100000,maxAssets*2),maxAssets,100000),
+        maxBindings=limit(o,"maxBindings",200000,1,500000),maxBytesPerAsset=limit(o,"maxBytesPerAsset",32*MiB,32,128*MiB),
+        maxTotalBytes=limit(o,"maxTotalBytes",512*MiB,32,16*1024*MiB),
+        maxManifestBytes=limit(o,"maxManifestBytes",32*MiB,1024,128*MiB),
+        maxRequests=limit(o,"maxRequests",math.min(500000,maxAssets*5),1,500000),
+        maxCheckpoints=limit(o,"maxCheckpoints",64,2,128),
+        maxObjBytes=limit(o,"maxObjBytes",32*MiB,128,128*MiB)}
+    limits.maxNetworkBytes=limit(o,"maxNetworkBytes",math.min(32*1024*MiB,limits.maxTotalBytes*2),32,32*1024*MiB)
+    limits.maxSeconds=o.maxSeconds or 0
+    assert(finite(limits.maxSeconds)and limits.maxSeconds>=0 and limits.maxSeconds<=86400,"Invalid media limit: maxSeconds")
+    local adapter=d.adapter
+    local native=d.resolverDeps or d
+    local function io(name)return d[name]or native[name]end
+    local readfile,isfile=io("readfile"),io("isfile")
+    local writefile=d.writeText or io("writefile")
+    local encode=d.jsonEncode or native.jsonEncode
+    local decode=d.jsonDecode or native.jsonDecode
+    local clock=d.clock or os.clock
+    local isCancelled=d.isCancelled or o.isCancelled
+    local summary={required=0,processed=0,stored=0,downloaded=0,reused=0,failed=0,pending=0,
+        unsupported=0,builtin=0,missing=0,imagesStored=0,meshesStored=0,rawMeshesStored=0,
+        bytesStored=0,bytesDownloaded=0,outputFiles=0,outputBytes=0,derivedStored=0,derivedBytes=0,
+        outputFilesScope="verified_batch_media_cache_records_and_manifest",outputBytesScope="excludes_manifest_rewrites",
+        references=0,bindings=0,unindexedReferences=0,trackedAssets=0,registeredBundles=0,confirmedBundles=0,
+        unconfirmedBundles=0,unconfirmedAssets=0,unconfirmedReferences=0,
+        networkRequests=0,networkBytes=0,cacheHits=0,cacheMisses=0,cacheFailures=0,sharedCacheFiles=0,
+        reportAttempts=0,reportFailures=0,priorReportBytes=0,priorReportSeconds=0,callbackFailures=0,
+        complete=false,cancelled=false,requested=enabled,authenticationRequired=false,
+        timing={networkSeconds=0,resolveSeconds=0,cacheSeconds=0,writeSeconds=0,checkpointSeconds=0,
+            rawWriteSeconds=0,rawReadbackSeconds=0,convertSeconds=0,registerSeconds=0,totalSeconds=0}}
+    local manifest={format=V.format,version=1,exporterVersion=V.version,status="indexing",requested=enabled,
+        pathBase="batch",source="observed_vfx_dependencies",credentialsSupplied=false,mediaDecoded=false,
+        limits=limits,assets={},bundles={},summary=summary,report={status="not_written"},
+        limitations={"Media references are not downloads. Only files verified by exact readback are stored.",
+            "The media manifest is authoritative for bundle dependency files and final transfer states.",
+            "Image checks inspect containers; raw mesh preservation does not validate usable geometry.",
+            "A single synchronous request runs at a time. Cancellation cannot abort a native request already in progress.",
+            "Byte limits are checked after native HTTP/file reads return; no streaming or native-call deadline is claimed.",
+            "Static cache entries are reused only after local payload, length and checksum checks; server freshness is not queried.",
+            "Adler32 detects accidental changes and is not a cryptographic authenticity check.",
+            "Intermediate manifests are bounded checkpoints; per-asset cache records may be newer after an interruption."}}
+    local session={manifestPath=folder and folder.."/media_manifest.json"or nil,manifest=manifest}
+    local assets,bundles,links={}, {}, {}
+    local outputPaths,previous={},{}
+    local started,finishStarted,lastYield=clock(),nil,clock()
+    local finished,finishing=false,false
+    local manifestRaw,manifestExists,reportBlocked=nil,false,false
+    local checkpointBytes,checkpointSeconds=0,0
+    local requestBudgetReason,authenticationBlocked
+    local lastCheckpoint=0
+    local function cancelled()
+        if type(isCancelled)~="function"then return false end
+        local ok,value=pcall(isCancelled)
+        if not ok then summary.callbackFailures+=1;summary.lastCallbackError="cancellation_callback_failed";return true end
+        return value==true
+    end
+    local function pause(force)
+        if type(d.yield)=="function"and(force or clock()-lastYield>=0.005)then
+            local ok,why=pcall(d.yield);lastYield=clock()
+            if not ok then summary.callbackFailures+=1;summary.lastCallbackError="yield_callback_failed"end
+        end
+    end
+    local function progress(row)
+        if type(d.onProgress)=="function"then
+            local ok,why=pcall(d.onProgress,manifest,row)
+            if not ok then summary.callbackFailures+=1;summary.lastCallbackError="progress_callback_failed"end
+        end
+    end
+    local function countOutput(path,bytes)
+        if cacheFolder and path:sub(1,#cacheFolder+1)==cacheFolder.."/"then return end
+        if folder and path:sub(1,#folder+1)==folder.."/"and not outputPaths[path]then
+            outputPaths[path]=true;summary.outputFiles+=1;summary.outputBytes+=bytes or 0
+        end
+    end
+    local function ensureDirectory(path)
+        if type(d.ensureDirectory)=="function"then assert(d.ensureDirectory(path)~=false,"Directory creation rejected");return end
+        local isfolder,makefolder=io("isfolder"),io("makefolder")
+        assert(type(isfolder)=="function"and type(makefolder)=="function","Directory functions unavailable")
+        local current=""
+        for part in path:gmatch("[^/]+")do
+            current=current==""and part or current.."/"..part
+            if isfolder(current)~=true then assert(makefolder(current)~=false,"Directory creation rejected")end
+            assert(isfolder(current)==true,"Directory readback failed")
+        end
+    end
+    local function read(path)
+        if type(isfile)~="function"or type(readfile)~="function"then return nil,"storage_unavailable"end
+        local checked,exists=pcall(isfile,path)
+        if not checked or type(exists)~="boolean"then return nil,"existence_unverified"end
+        if not exists then return nil,"missing_file"end
+        local ok,raw=pcall(readfile,path)
+        if not ok or type(raw)~="string"then return nil,"readback_error"end
+        return raw
+    end
+    local function writeImmutable(path,raw)
+        local thenAt=clock()
+        local ok,result=pcall(function()
+            assert(type(raw)=="string"and type(writefile)=="function","Storage unavailable")
+            local existing,why=read(path)
+            if existing~=nil then assert(existing==raw,"existing_file_conflict")
+            else
+                assert(why=="missing_file",why)
+                ensureDirectory(assert(path:match("^(.*)/[^/]+$")))
+                assert(writefile(path,raw)~=false,"write_error")
+                local copy,problem=read(path)
+                assert(copy~=nil,problem);assert(copy==raw,"readback_mismatch")
+            end
+        end)
+        summary.timing.writeSeconds+=clock()-thenAt
+        if not ok then return false,short(result)end
+        countOutput(path,#raw);return true
+    end
+    local function checkpoint(final)
+        if not session.manifestPath or reportBlocked then return false end
+        if not final and summary.reportAttempts>=limits.maxCheckpoints-1 then return true end
+        local thenAt=clock()
+        summary.priorReportBytes=checkpointBytes;summary.priorReportSeconds=checkpointSeconds
+        summary.reportAttempts+=1
+        summary.timing.totalSeconds=clock()-started
+        manifest.report={status="readback_verified",file="media_manifest.json",verification="exact_byte_readback"}
+        -- Include the report in its own file count only once, then roll back if it never verifies.
+        local counted=outputPaths[session.manifestPath]==true
+        if not counted then outputPaths[session.manifestPath]=true;summary.outputFiles+=1 end
+        local ok,why=pcall(function()
+            assert(type(encode)=="function"and type(writefile)=="function","Manifest storage unavailable")
+            local current,problem=read(session.manifestPath)
+            if manifestExists then assert(current==manifestRaw,"existing_manifest_conflict")
+            else assert(current==nil and problem=="missing_file",problem or"existing_manifest_conflict")end
+            ensureDirectory(folder)
+            local raw=encode(manifest)
+            assert(type(raw)=="string"and #raw<=limits.maxManifestBytes,"manifest_size_limit")
+            assert(writefile(session.manifestPath,raw)~=false,"manifest_write_error")
+            local copy,readError=read(session.manifestPath)
+            assert(copy~=nil,readError);assert(copy==raw,"manifest_readback_mismatch")
+            manifestRaw=raw;manifestExists=true;checkpointBytes+=#raw
+        end)
+        checkpointSeconds+=clock()-thenAt;summary.timing.checkpointSeconds=checkpointSeconds
+        lastCheckpoint=clock()
+        if not ok then
+            local current=read(session.manifestPath)
+            if not counted or current~=manifestRaw then outputPaths[session.manifestPath]=nil;summary.outputFiles-=1 end
+            summary.reportFailures+=1;summary.lastReportError=short(why)
+            manifest.report={status="write_failed",file="media_manifest.json",error=summary.lastReportError}
+            reportBlocked=true;return false
+        end
+        manifest.report.totalBytes=checkpointBytes;manifest.report.totalSeconds=checkpointSeconds
+        return true
+    end
+    local function setBinding(binding,row)
+        binding.status=row.status;binding.stored=row.stored==true
+        binding.relativeFile=row.stored and row.relativeFile or nil
+        binding.readbackVerified=row.stored and row.readbackVerified or nil
+        binding.reason=row.reason;binding.error=row.error
+        if row.stored and row.kind=="mesh"then binding.geometryValidated=false end
+        if row.derivative then binding.derivative=row.derivative end
+    end
+    local function publish(row)
+        for _,binding in ipairs(links[row.key]or{})do
+            if bundles[binding.bundleKey].confirmed then setBinding(binding,row)
+            else binding.status="bundle_not_saved";binding.stored=false;binding.relativeFile=nil end
+        end
+    end
+    local function refresh()
+        local s=summary
+        s.required=0;s.processed=0;s.stored=0;s.downloaded=0;s.reused=0;s.failed=0;s.pending=0
+        s.imagesStored=0;s.meshesStored=0;s.rawMeshesStored=0;s.bytesStored=0;s.bytesDownloaded=0
+        s.unconfirmedAssets=0;s.unconfirmedBundles=0;s.unconfirmedReferences=0
+        for _,bundle in ipairs(manifest.bundles)do if not bundle.confirmed then s.unconfirmedBundles+=1;s.unconfirmedReferences+=bundle.references end end
+        for _,row in ipairs(manifest.assets)do
+            if row.confirmedReferences>0 then
+                s.required+=1
+                if row.stored==true and row.readbackVerified==true and SUCCESS[row.status]then
+                    s.stored+=1;s.processed+=1;s.bytesStored+=row.bytes
+                    if row.source=="network"then s.downloaded+=1;s.bytesDownloaded+=row.bytes else s.reused+=1 end
+                    if row.kind=="image"then s.imagesStored+=1 else s.meshesStored+=1;s.rawMeshesStored+=1 end
+                elseif PENDING[row.status]then s.pending+=1
+                else s.failed+=1;s.processed+=1 end
+            else s.unconfirmedAssets+=1 end
+        end
+        s.trackedAssets=#manifest.assets
+        s.complete=enabled and s.pending==0 and s.failed==0 and s.missing==0 and s.unindexedReferences==0
+            and s.reportFailures==0 and not s.cancelled
+    end
+    function session:summary()return summary end
+    function session:attach(doc,bundleKey,attachOptions)
+        assert(not finishing and not finished,"Media registration has finished")
+        assert(type(doc)=="table"and type(doc.dependencies)=="table","VFX dependency table required")
+        assert(type(bundleKey)=="string"and #bundleKey>0 and #bundleKey<=2048 and not bundles[bundleKey],"Invalid/duplicate VFX bundle key")
+        local thenAt=clock();local a=attachOptions or {}
+        local bundle={key=bundleKey,confirmed=false,dependencies={},references=#doc.dependencies}
+        bundles[bundleKey]=bundle;manifest.bundles[#manifest.bundles+1]=bundle;summary.registeredBundles+=1
+        doc.media={manifest=session.manifestPath and"media_manifest.json"or nil,bundleKey=bundleKey,pathBase="batch",
+            authoritative=session.manifestPath~=nil,status=enabled and"external_manifest"or"metadata_only",requested=enabled}
+        doc.summary=doc.summary or {};doc.summary.binaryAssetsDownloaded=nil;doc.summary.mediaStatus=doc.media.status
+        for index,ref in ipairs(doc.dependencies)do
+            summary.references+=1
+            if type(ref)=="table"then
+                ref.mediaKey=nil;ref.mediaBinding=nil;ref.mediaManifest=nil;ref.mediaStatus=nil
+                local kind=kindOf(ref.kind)
+                local binding={bundleKey=bundleKey,dependencyIndex=index,nodeKey=ref.nodeKey,property=ref.property,stored=false}
+                if kind then
+                    local id=idOf(ref.assetId)
+                    if ref.kind=="texture"then ref.originalKind=ref.originalKind or"texture"end
+                    ref.kind=kind
+                    ref.mediaManifest=session.manifestPath and"media_manifest.json"or nil
+                    ref.mediaStatus=enabled and"external_manifest"or"metadata_only"
+                    if not id then
+                        local builtin=type(ref.uri)=="string"and ref.uri:match("^rbxasset://")~=nil
+                        binding.status=builtin and"builtin_reference"or"invalid_asset_id";binding.kind=kind
+                        ref.mediaStatus=binding.status
+                        if builtin then summary.builtin+=1 else summary.missing+=1;doc.media.incomplete=true end
+                    else
+                        ref.assetId=id;local key=kind..":"..id;ref.mediaKey=key;binding.mediaKey=key
+                        local row=assets[key]
+                        if not row and #manifest.assets<limits.maxTrackedAssets then
+                            row={key=key,assetId=id,kind=kind,status=enabled and"pending"or"metadata_only",stored=false,
+                                references=0,confirmedReferences=0,credentialsSupplied=false,decoded=false,geometryValidated=false}
+                            assets[key]=row;links[key]={};manifest.assets[#manifest.assets+1]=row
+                        end
+                        if row then row.references+=1;binding.status=row.status
+                        else binding.status="pending_budget";binding.reason="maxTrackedAssets";summary.unindexedReferences+=1;doc.media.incomplete=true end
+                    end
+                else binding.status="unsupported_kind";binding.kind=type(ref.kind)=="string"and short(ref.kind)or"unknown";summary.unsupported+=1 end
+                -- Original reference status/URI and observed-time metadata remain intact.
+                if summary.bindings<limits.maxBindings and(type(binding.nodeKey)=="nil"or type(binding.nodeKey)=="string"and#binding.nodeKey<=1024)
+                    and(type(binding.property)=="nil"or type(binding.property)=="string"and#binding.property<=256)then
+                    bundle.dependencies[#bundle.dependencies+1]=binding;summary.bindings+=1
+                    if binding.mediaKey and links[binding.mediaKey]then links[binding.mediaKey][#links[binding.mediaKey]+1]=binding end
+                    ref.mediaBinding=#bundle.dependencies
+                else
+                    summary.unindexedReferences+=1;ref.mediaStatus="mapping_limit";doc.media.incomplete=true
+                end
+            else summary.missing+=1 end
+            if index%128==0 then
+                pause(false)
+                if cancelled()and index<#doc.dependencies then
+                    local skipped=#doc.dependencies-index
+                    summary.cancelled=true;summary.unindexedReferences+=skipped;summary.references+=skipped
+                    bundle.skippedDependencies=skipped;doc.media.incomplete=true;break
+                end
+            end
+        end
+        doc.media.indexedDependencies=#bundle.dependencies
+        if a.confirmed==true or o.confirmed==true then self:confirmBundle(bundleKey,a.file or bundleKey)end
+        summary.timing.registerSeconds+=clock()-thenAt
+        return doc.media
+    end
+    function session:confirmBundle(bundleKey,relativeFile)
+        assert(not finishing and not finished,"Media registration has finished")
+        local bundle=assert(bundles[bundleKey],"Unknown VFX bundle key")
+        local file=assert(pathOf(relativeFile),"Invalid VFX bundle output path")
+        if bundle.confirmed then assert(bundle.file==file,"Bundle was already confirmed with another file");return true end
+        bundle.confirmed=true;bundle.file=file;bundle.confirmation="caller_successful_bundle_write";summary.confirmedBundles+=1
+        for index,binding in ipairs(bundle.dependencies)do
+            local row=binding.mediaKey and assets[binding.mediaKey]
+            if row then row.confirmedReferences+=1 end
+            if index%128==0 then pause(false)end
+        end
+        return true
+    end
+    local function budgetReason(network)
+        if cancelled()then return"cancelled"end
+        if limits.maxSeconds>0 and finishStarted and clock()-finishStarted>=limits.maxSeconds then return"maxSeconds"end
+        if network and summary.networkRequests>=limits.maxRequests then return"maxRequests"end
+        if network and summary.networkBytes>=limits.maxNetworkBytes then return"maxNetworkBytes"end
+        return nil
+    end
+    local function verify(candidate,base,row,maxBytes)
+        if not candidate or candidate.key~=row.key or candidate.assetId~=row.assetId or candidate.kind~=row.kind
+            or not SUCCESS[candidate.status]or candidate.stored~=true or candidate.readbackVerified~=true then return nil,"cache_record_not_verified"end
+        local digest=copyDigest(candidate.digest)
+        local relative=pathOf(candidate.relativeFile)
+        if not digest or not relative or relative:sub(1,#directoryFor(row.kind)+1)~=directoryFor(row.kind).."/"
+            or not integer(candidate.bytes,1,maxBytes)then return nil,"cache_record_invalid"end
+        local raw,why=read(base.."/"..relative)
+        if not raw then return nil,why end
+        if #raw~=candidate.bytes or #raw>maxBytes then return nil,"cache_length_mismatch"end
+        local computed=digestOf(raw,function()pause(false);return not cancelled()end)
+        if not computed then return nil,"cancelled"end
+        if computed.value~=digest.value then return nil,"cache_digest_mismatch"end
+        if type(adapter)~="table"or type(adapter.validatePayload)~="function"then return nil,"validator_unavailable"end
+        local ok,info,problem=pcall(adapter.validatePayload,raw,row.kind,maxBytes,candidate.assetTypeId)
+        if not ok or type(info)~="table"then return nil,"cache_payload_rejected:"..short(problem or info)end
+        local expected=directoryFor(row.kind).."/"..row.assetId.."_"..digest.value.."."..tostring(info.extension)
+        if relative~=expected then return nil,"cache_path_mismatch"end
+        return raw,{relativeFile=expected,bytes=#raw,digest=digest,payload=copyPayload(info),assetTypeId=candidate.assetTypeId,
+            resolvedAssetId=candidate.resolvedAssetId,originalAssetId=candidate.originalAssetId,
+            resolutionChain=candidate.resolutionChain,decalWrapper=candidate.decalWrapper}
+    end
+    local function candidateFromRecord(base,row)
+        local path=base.."/assets/records/"..row.kind.."_"..row.assetId..".json"
+        local raw,why=read(path)
+        if not raw then return nil,why end
+        if #raw>65536 or type(decode)~="function"then return nil,"cache_record_unreadable"end
+        local ok,record=pcall(decode,raw)
+        if not ok or type(record)~="table"or record.format~=V.cacheFormat or record.version~=1 then return nil,"cache_record_invalid"end
+        local value=compactCandidate(record)
+        if not value or value.key~=row.key then return nil,"cache_identity_mismatch"end
+        return value
+    end
+    local function saveRecord(base,row,shared)
+        if type(encode)~="function"then return false,"cache_encoder_unavailable"end
+        local record=compactCandidate(row);record.format=V.cacheFormat;record.version=1
+        local ok,raw=pcall(encode,record)
+        if not ok or type(raw)~="string"or #raw>65536 then return false,"cache_encode_error"end
+        local path=base.."/assets/records/"..row.kind.."_"..row.assetId..".json"
+        local existing=read(path)
+        if existing and type(decode)=="function"and #existing<=65536 then
+            local parsed,old=pcall(decode,existing)
+            local prior=parsed and type(old)=="table"and old.format==V.cacheFormat and old.version==1 and compactCandidate(old)
+            if prior and prior.key==record.key and prior.stored and prior.readbackVerified and SUCCESS[prior.status]
+                and prior.bytes==record.bytes and prior.relativeFile==record.relativeFile
+                and prior.digest and record.digest and prior.digest.value==record.digest.value and prior.assetTypeId==record.assetTypeId then
+                countOutput(path,#existing);if shared then summary.sharedCacheFiles+=1 end;return true
+            end
+        end
+        local saved,why=writeImmutable(path,raw)
+        if saved and shared then summary.sharedCacheFiles+=1 end
+        return saved,why
+    end
+    local function loadPrevious()
+        local raw,why=read(session.manifestPath)
+        if not raw then if why=="missing_file"then return true end;return false,why end
+        if #raw>limits.maxManifestBytes or type(decode)~="function"then return false,"existing_manifest_unreadable"end
+        local ok,old=pcall(decode,raw)
+        if not ok or type(old)~="table"or old.format~=V.format or old.version~=1 or type(old.assets)~="table"
+            or #old.assets>limits.maxTrackedAssets then return false,"existing_manifest_conflict"end
+        manifestRaw=raw;manifestExists=true
+        manifest.resume={previousStatus=type(old.status)=="string"and short(old.status)or nil,
+            retainedVerification="historical_not_rechecked_this_run",retainedAssets={},retainedBundles={}}
+        local retainedBindings=0
+        for _,bundle in ipairs(type(old.bundles)=="table"and old.bundles or{})do
+            if type(bundle)=="table"and type(bundle.key)=="string"and not bundles[bundle.key]
+                and type(bundle.dependencies)=="table"and retainedBindings+#bundle.dependencies<=limits.maxBindings then
+                manifest.resume.retainedBundles[#manifest.resume.retainedBundles+1]=bundle
+                retainedBindings+=#bundle.dependencies
+            end
+        end
+        for _,value in ipairs(old.assets)do
+            local row=compactCandidate(value)
+            if row then
+                if PENDING[row.status]and type(value.previousResult)=="table"then
+                    local prior=compactCandidate(value.previousResult)
+                    if prior and prior.key==row.key then row=prior end
+                end
+                previous[row.key]=row
+                if assets[row.key]then assets[row.key].previousResult=row
+                else
+                    row.observedThisRun=false;manifest.resume.retainedAssets[#manifest.resume.retainedAssets+1]=row
+                end
+            end
+        end
+        return true
+    end
+    local function adopt(row,info,source)
+        for key,value in pairs(info)do row[key]=value end
+        row.status=row.kind=="mesh"and"saved_opaque_readback_verified"or"saved_readback_verified"
+        row.source=source;row.stored=true;row.readbackVerified=true;row.decoded=false;row.geometryValidated=false
+        row.error=nil;row.reason=nil
+        countOutput(folder.."/"..row.relativeFile,row.bytes)
+    end
+    local function cached(row,maxBytes)
+        local thenAt=clock()
+        local candidates={}
+        if previous[row.key]then candidates[#candidates+1]={base=folder,row=previous[row.key],source="batch_manifest"}end
+        local localRecord=candidateFromRecord(folder,row)
+        if localRecord then candidates[#candidates+1]={base=folder,row=localRecord,source="batch_cache"}end
+        if cacheFolder then
+            local shared=candidateFromRecord(cacheFolder,row)
+            if shared then candidates[#candidates+1]={base=cacheFolder,row=shared,source="shared_cache"}end
+        end
+        for _,candidate in ipairs(candidates)do
+            if cancelled()then break end
+            local raw,info=verify(candidate.row,candidate.base,row,maxBytes)
+            if raw then
+                local copied,why=true,nil
+                if candidate.base~=folder then copied,why=writeImmutable(folder.."/"..info.relativeFile,raw)end
+                if copied then
+                    adopt(row,info,candidate.source);summary.cacheHits+=1
+                    summary.timing.cacheSeconds+=clock()-thenAt;return raw
+                end
+                row.cacheError=why
+            else row.cacheError=info end
+            summary.cacheFailures+=1
+        end
+        summary.cacheMisses+=1;summary.timing.cacheSeconds+=clock()-thenAt
+        return nil
+    end
+    local function convert(row,raw)
+        if row.kind~="mesh"or type(d.convertMesh)~="function"or cancelled()then return end
+        local remaining=limits.maxTotalBytes-summary.bytesStored-summary.derivedBytes-row.bytes
+        if remaining<128 then row.derivative={status="pending_budget",reason="maxTotalBytes"};return end
+        local thenAt=clock()
+        local ok,obj,meta=pcall(d.convertMesh,raw,{maxOutputBytes=math.min(remaining,limits.maxObjBytes)},
+            {isCancelled=cancelled,yield=function()pause(true)end,wait=function()pause(true)end})
+        summary.timing.convertSeconds+=clock()-thenAt
+        if not ok or type(obj)~="string"then
+            row.derivative={status=type(meta)=="table"and type(meta.status)=="string"and short(meta.status)or"conversion_failed",
+                code=type(meta)=="table"and type(meta.code)=="string"and short(meta.code)or nil,
+                error=not ok and"mesh_converter_exception"or type(meta)=="table"and(meta.reason or meta.error)and short(meta.reason or meta.error)or nil}
+            return
+        end
+        if #obj==0 or #obj>math.min(remaining,limits.maxObjBytes)then row.derivative={status="conversion_output_limit"};return end
+        if cancelled()then row.derivative={status="cancelled"};return end
+        local objDigest=digestOf(obj,function()pause(false);return not cancelled()end)
+        if not objDigest then row.derivative={status="cancelled"};return end
+        local relative=directoryFor(row.kind).."/"..row.assetId.."_"..row.digest.value..".obj"
+        local written,why=writeImmutable(folder.."/"..relative,obj)
+        row.derivative={format="obj",status=written and"saved_readback_verified"or"write_failed",stored=written,
+            relativeFile=written and relative or nil,bytes=written and#obj or nil,readbackVerified=written,
+            digest=written and objDigest or nil,error=why,source="derived_from_raw_mesh",visualValidation="not_tested"}
+        if type(meta)=="table"then
+            for _,key in ipairs({"vertices","faces","triangles","meshVersion","lod","staticOnly","sourceVersion","converterVersion",
+                "static","selectedLOD","vertexCount","sourceFaceCount","faceCount","lodOffsetCount","omittedFaces","convertedGeometry","engineValidated",
+                "boneCount","subsetCount","positionScale","uvPolicy","normalPolicy","rawPreservationRequired"})do
+                if type(meta[key])=="number"and finite(meta[key])or type(meta[key])=="boolean"or type(meta[key])=="string"and#meta[key]<=120 then row.derivative[key]=meta[key]end
+            end
+            if type(meta.limitations or meta.omissions)=="table"then
+                row.derivative.limitations={}
+                for i,value in ipairs(meta.limitations or meta.omissions)do if i>16 then break end;if type(value)=="string"then row.derivative.limitations[#row.derivative.limitations+1]=short(value)end end
+            end
+            if type(meta.counts)=="table"then
+                row.derivative.counts={}
+                for _,key in ipairs({"vertices","sourceFaces","faces","bones","lodOffsets","subsets"})do
+                    if integer(meta.counts[key],0,10000000)then row.derivative.counts[key]=meta.counts[key]end
+                end
+            end
+            if type(meta.notIncluded)=="table"then
+                row.derivative.notIncluded={}
+                for i,value in ipairs(meta.notIncluded)do if i>16 then break end;if type(value)=="string"then row.derivative.notIncluded[#row.derivative.notIncluded+1]=short(value)end end
+            end
+        end
+        if written then summary.derivedStored+=1;summary.derivedBytes+=#obj end
+    end
+    local function resolve(row,resolver,maxBytes)
+        if o.forceRefresh~=true then
+            local raw=cached(row,maxBytes)
+            if raw then return raw end
+        end
+        local prior=previous[row.key]
+        if prior and not SUCCESS[prior.status]and not PENDING[prior.status]and prior.status~="authorization_required"and o.retryFailed~=true then
+            row.status=prior.status;row.error=prior.error;row.reason=prior.reason;row.source="previous_failure"
+            return nil
+        end
+        if not resolver then row.status="resolver_unavailable";return nil end
+        -- A runtime may share its observed 401 state across separate VFX sessions.
+        -- Consult that state only after cache verification, so saved files remain usable.
+        if not authenticationBlocked and type(d.isAuthenticationRequired)=="function"then
+            local checked,required=pcall(d.isAuthenticationRequired)
+            if not checked then
+                summary.callbackFailures+=1;summary.lastCallbackError="authentication_state_callback_failed"
+                row.status="pending";row.reason="authentication_state_unavailable";return nil
+            end
+            if required==true then authenticationBlocked=true;summary.authenticationRequired=true end
+        end
+        if authenticationBlocked then row.status="auth_required";row.reason="official_asset_delivery_authentication_required";return nil end
+        local thenAt=clock()
+        requestBudgetReason=nil
+        local ok,value=pcall(resolver.resolve,{assetId=row.assetId,kind=row.kind},folder.."/"..directoryFor(row.kind),
+            {enabled=true,maxBytes=maxBytes,isCancelled=cancelled})
+        summary.timing.resolveSeconds+=clock()-thenAt
+        if not ok or type(value)~="table"or type(value.status)~="string"then row.status="adapter_error";row.error="asset_resolver_exception_or_invalid_result";return nil end
+        row.status=short(value.status);row.error=value.error and short(value.error)
+        row.statusCode=integer(value.statusCode,100,599)and value.statusCode or nil
+        if requestBudgetReason then row.status="pending_budget";row.reason=requestBudgetReason;row.error=nil end
+        if value.statusCode==401 then
+            authenticationBlocked=true;summary.authenticationRequired=true
+            row.status="auth_required";row.reason="official_asset_delivery_authentication_required";row.resolverStatus=value.status
+            if type(d.onAuthenticationRequired)=="function"then
+                local notified=pcall(d.onAuthenticationRequired,{statusCode=401,assetId=row.assetId,kind=row.kind})
+                if not notified then
+                    summary.callbackFailures+=1;summary.lastCallbackError="authentication_notification_callback_failed"
+                end
+            end
+        end
+        row.assetTypeId=integer(value.assetTypeId,1,100)and value.assetTypeId or nil;row.source="network";row.attempts={}
+        row.credentialsSupplied=value.credentialsSupplied==true
+        if row.credentialsSupplied then manifest.credentialsSupplied=true end
+        for i,attempt in ipairs(type(value.attempts)=="table"and value.attempts or{})do
+            if i>5 then break end
+            if type(attempt)=="table"then
+                row.attempts[#row.attempts+1]={stage=type(attempt.stage)=="string"and short(attempt.stage)or nil,
+                    host=type(attempt.host)=="string"and short(attempt.host)or nil,
+                    statusCode=integer(attempt.statusCode,100,599)and attempt.statusCode or nil,
+                    bytes=integer(attempt.bytes,0,1024*MiB)and attempt.bytes or nil}
+            end
+        end
+        if SUCCESS[row.status]then
+            local candidate=compactCandidate(value)
+            if candidate and type(value.file)=="string"and value.file:sub(1,#folder+1)==folder.."/"then candidate.relativeFile=value.file:sub(#folder+2)end
+            local raw,info=verify(candidate,folder,row,maxBytes)
+            if not raw then row.status=info=="cancelled"and"cancelled"or"saved_file_unverified";row.error=short(info);return nil end
+            adopt(row,info,"network");return raw
+        end
+        return nil
+    end
+    function session:finish()
+        if finished then return manifest end
+        assert(not finishing,"Media transfer is already running");finishing=true;finishStarted=clock()
+        refresh();manifest.status=enabled and"in_progress"or"metadata_only"
+        for _,row in ipairs(manifest.assets)do if row.confirmedReferences==0 then row.status="bundle_not_saved"end;publish(row)end
+        if not enabled then
+            if session.manifestPath then
+                local loaded,why=loadPrevious()
+                if not loaded then summary.reportFailures+=1;summary.lastReportError=why;reportBlocked=true end
+                checkpoint(true)
+            end
+            refresh();finished=true;finishing=false;summary.timing.totalSeconds=clock()-started;return manifest
+        end
+        local loaded,problem
+        if session.manifestPath then loaded,problem=loadPrevious()else problem="invalid_output_path"end
+        if not loaded then
+            summary.reportFailures+=1;summary.lastReportError=problem;reportBlocked=true
+            manifest.report={status="unavailable",error=problem};manifest.status="partial"
+        end
+        if loaded and checkpoint(false)then
+            local rd={}
+            for key,value in pairs(native)do rd[key]=value end
+            if rd.yield==nil then rd.yield=function()pause(false)end end
+            for _,pair in ipairs({{"writefile","rawWriteSeconds"},{"readfile","rawReadbackSeconds"}})do
+                local name,metric=pair[1],pair[2];local operation=native[name]
+                if type(operation)=="function"then
+                    rd[name]=function(...)
+                        local thenAt=clock();local ok,value=pcall(operation,...)
+                        summary.timing[metric]+=clock()-thenAt
+                        if not ok then error("native_"..name.."_failed",0)end
+                        return value
+                    end
+                end
+            end
+            local request=native.request
+            rd.request=type(request)=="function"and function(args)
+                local why=budgetReason(true)
+                if why then requestBudgetReason=why;error("media_budget:"..why,0)end
+                local thenAt=clock();summary.networkRequests+=1
+                local ok,response=pcall(request,args)
+                summary.timing.networkSeconds+=clock()-thenAt
+                if ok and type(response)=="table"and type(response.Body)=="string"then summary.networkBytes+=#response.Body end
+                if not ok then error("native_request_failed",0)end;return response
+            end or nil
+            local scanned={}
+            for _,row in ipairs(manifest.assets)do if row.confirmedReferences>0 then scanned[#scanned+1]={assetId=row.assetId,kind=row.kind}end end
+            local resolver
+            if type(adapter)=="table"and type(adapter.new)=="function"then
+                local ok,value=pcall(adapter.new,rd,scanned)
+                if ok and type(value)=="table"and type(value.resolve)=="function"then resolver=value end
+            end
+            local eligible,selected,processedSinceCheckpoint=0,0,0
+            summary.reportInterval=math.max(32,math.ceil(math.max(1,summary.required)/32))
+            for _,row in ipairs(manifest.assets)do
+                if row.confirmedReferences>0 then
+                    eligible+=1
+                    local reason=budgetReason(false)
+                    local remaining=limits.maxTotalBytes-summary.bytesStored-summary.derivedBytes
+                    if not reason and selected>=limits.maxAssets then reason="maxAssets"end
+                    if not reason and remaining<32 then reason="maxTotalBytes"end
+                    if reportBlocked then reason="manifest_write_failed"end
+                    if reason then
+                        row.status=reason=="cancelled"and"cancelled"or"pending_budget";row.reason=reason
+                        if reason=="cancelled"then summary.cancelled=true end
+                    else
+                        selected+=1
+                        local raw=resolve(row,resolver,math.min(remaining,limits.maxBytesPerAsset))
+                        if raw and row.stored then
+                            convert(row,raw)
+                            local saved,why=saveRecord(folder,row,false)
+                            if not saved then row.cacheRecordError=why;summary.cacheFailures+=1 end
+                            if cacheFolder and not cancelled()then
+                                local copied,copyError=writeImmutable(cacheFolder.."/"..row.relativeFile,raw)
+                                if copied then
+                                    summary.sharedCacheFiles+=1
+                                    local recorded,recordError=saveRecord(cacheFolder,row,true)
+                                    if not recorded then row.sharedCacheError=recordError;summary.cacheFailures+=1 end
+                                else row.sharedCacheError=copyError;summary.cacheFailures+=1 end
+                            end
+                        end
+                        if row.status=="cancelled"then summary.cancelled=true end
+                    end
+                    publish(row)
+                    -- Incremental counters keep per-asset progress O(1); full recounts are final checks.
+                    summary.pending-=1
+                    if row.stored and row.readbackVerified and SUCCESS[row.status]then
+                        summary.stored+=1;summary.processed+=1;summary.bytesStored+=row.bytes
+                        if row.source=="network"then summary.downloaded+=1;summary.bytesDownloaded+=row.bytes else summary.reused+=1 end
+                        if row.kind=="image"then summary.imagesStored+=1 else summary.meshesStored+=1;summary.rawMeshesStored+=1 end
+                    elseif PENDING[row.status]then summary.pending+=1
+                    else summary.failed+=1;summary.processed+=1 end
+                    processedSinceCheckpoint+=1
+                    if not reason or eligible%128==0 or eligible==summary.required then progress(row)end
+                    if eligible<summary.required and summary.reportAttempts<limits.maxCheckpoints-1
+                        and(processedSinceCheckpoint>=summary.reportInterval or clock()-lastCheckpoint>=15 and processedSinceCheckpoint>=math.max(1,math.floor(summary.reportInterval/4)))then
+                        checkpoint(false);processedSinceCheckpoint=0
+                    end
+                    if not reason then pause(true)elseif eligible%128==0 then pause(false)end
+                end
+            end
+        end
+        if cancelled()then summary.cancelled=true end
+        refresh()
+        manifest.status=summary.cancelled and"cancelled"or summary.authenticationRequired and summary.pending>0 and"auth_required"or summary.complete and"complete"or"partial"
+        if summary.required==0 and summary.missing==0 and summary.unindexedReferences==0 and summary.reportFailures==0 and not summary.cancelled then manifest.status="no_assets"end
+        checkpoint(true);refresh()
+        if summary.reportFailures>0 and manifest.status~="cancelled"then manifest.status="partial"end
+        summary.timing.totalSeconds=clock()-started
+        finished=true;finishing=false;return manifest
+    end
+    return session
+end
+return V
+
+end)()
+-- KITTY_TEST_END vfx_media
+
+-- KITTY_TEST_BEGIN vfx_media_bridge
+-- The UI mounts earlier, but calls this factory only after the runtime is ready.
+function AnimationExport.createVfxMediaSession(folder,h)
+    h=h or {}
+    local requester=type(request)=="function"and request
+        or type(http_request)=="function"and http_request
+        or type(http)=="table"and type(http.request)=="function"and http.request or nil
+    local deps={adapter=AnimationExport.vfxMediaAdapter or KittyAssetResolver,
+        resolverDeps={request=requester,jsonDecode=function(raw)return HttpService:JSONDecode(raw)end,
+            writefile=writefile,readfile=readfile,isfile=isfile,isfolder=isfolder,makefolder=makefolder,
+            getApiKey=KittyMediaAccess.getApiKey},
+        jsonEncode=function(doc)return HttpService:JSONEncode(doc)end,
+        jsonDecode=function(raw)return HttpService:JSONDecode(raw)end,
+        writeText=h.writeFile or function(path,raw)return KittyIO.writeText(path,raw)end,
+        ensureDirectory=h.makeDir,clock=os.clock,isCancelled=h.isCancelled,
+        isAuthenticationRequired=KittyMediaAccess.isAuthenticationRequired,
+        onAuthenticationRequired=KittyMediaAccess.markAuthenticationRequired,
+        yield=h.wait or function()task.wait()end,
+        onProgress=function(media,row)
+            if type(h.onProgress)~="function"then return end
+            local s=media.summary or {}
+            h.onProgress({phase="media",processed=s.processed or 0,total=s.required or 0,
+                message=string.format("MIDIA %d/%d | %d imagens | %d malhas | %d cache | %d falhas",
+                    s.processed or 0,s.required or 0,s.imagesStored or 0,s.meshesStored or 0,s.reused or 0,s.failed or 0)})
+        end}
+    if type(AnimationExport.convertVfxMesh)=="function"then deps.convertMesh=AnimationExport.convertVfxMesh end
+    assert(type(AnimationExport.vfxMediaFactory)=="table","VFX media module unavailable")
+    return AnimationExport.vfxMediaFactory.new(deps,{folder=folder,enabled=true,
+        sharedCacheFolder=Kitty.storageRoot.."/media_cache/v1"})
+end
+-- Independent AUTO references use the same verified cache as their parent VFX.
+-- This document records an observed reference; it does not fabricate a VFX object.
+function AnimationExport.resolveObservedMediaReference(ref,folder,h)
+    h=h or {}
+    local id=type(ref)=="table"and portableAnimationId(ref.assetId)or nil
+    local kind=type(ref)=="table"and ref.kind or nil
+    if not id or (kind~="image"and kind~="mesh")then return {status="not_in_scan",stored=false}end
+    if type(h.isCancelled)=="function"and h.isCancelled()then return {status="cancelled",stored=false}end
+    local session=AnimationExport.createVfxMediaSession(folder,h)
+    local doc={format="KITTY-OBSERVED-ASSET-REFERENCE",version=1,source="automatic_observed_reference",
+        dependencies={{assetId=id,kind=kind,uri="rbxassetid://"..id}},summary={}}
+    session:attach(doc,"reference.json")
+    local saved=pcall(function()
+        assert(type(h.makeDir)=="function","Directory API unavailable")
+        h.makeDir(folder)
+        local raw=HttpService:JSONEncode(doc)
+        local writer=h.writeFile or function(path,bytes)return KittyIO.writeText(path,bytes)end
+        assert(writer(folder.."/reference.json",raw)~=false,"Reference write failed")
+    end)
+    if not saved then return {status="reference_write_failed",stored=false,assetId=id,kind=kind}end
+    session:confirmBundle("reference.json","reference.json")
+    local report=session:finish()
+    local row=report.assets and report.assets[1]
+    if type(row)~="table"then return {status="media_result_missing",stored=false,assetId=id,kind=kind}end
+    local result={};for key,value in pairs(row)do result[key]=value end
+    result.file=row.stored and row.readbackVerified and row.relativeFile and(folder.."/"..row.relativeFile)or nil
+    result.media={status=report.status,manifest=session.manifestPath,summary=report.summary}
+    return result
+end
+-- KITTY_TEST_END vfx_media_bridge
 
 -- KITTY_TEST_BEGIN auto_queue
 local KittyAutoQueue = (function()
@@ -10661,7 +12040,7 @@ end)()
 local KittyAutoController = (function()
 -- Continuous collection coordinator. All engine, IO and scheduling effects are injected.
 -- Observed changes remain dirty until their exact revision has an explicit outcome.
-local Factory={version="5.8.2"}
+local Factory={version="5.8.3"}
 local function disconnect(list)
     for _,connection in ipairs(list or {}) do
         pcall(function()
@@ -11109,7 +12488,7 @@ end)()
 local KittyAutoRuntime = (function()
 -- Roblox/Potassium adapters for the pure automatic coordinator.
 -- This factory does not start a loop or execute modules from the inspected game.
-local Factory={version="5.8.2"}
+local Factory={version="5.8.3"}
 local VISUAL={ParticleEmitter=true,Beam=true,Trail=true,PointLight=true,SpotLight=true,SurfaceLight=true,
     Fire=true,Smoke=true,Sparkles=true,Highlight=true,Atmosphere=true,Sky=true,ColorCorrectionEffect=true,
     BloomEffect=true,BlurEffect=true,DepthOfFieldEffect=true,SunRaysEffect=true}
@@ -11169,7 +12548,7 @@ function Factory.new(options,d)
     local snapshots,captures,clones,pending,outputs={},{},{},{},{}
     local liveVisuals,animators=setmetatable({}, {__mode="k"}),setmetatable({}, {__mode="k"})
     local counter,cachedBytes,cloneCount,ioOwned=0,0,0,false
-    local runtimeReport={format="KITTY-AUTO-RUNTIME",version=1,exporterVersion="5.8.2",session=session,
+    local runtimeReport={format="KITTY-AUTO-RUNTIME",version=1,exporterVersion="5.8.3",session=session,
         folder=folder,scope=scopeKey,source="observed_client_state",sourceCodeExecuted=false,
         capabilities={},limitations={"Native files and sidecars do not prove complete geometry or transferable asset permissions.",
             "Transient caches and scan/watch budgets are bounded; missing source after restore is an explicit failed item.",
@@ -11508,7 +12887,7 @@ function Factory.new(options,d)
     local function fileDeps()
         return {request=requestFunction(),jsonDecode=function(raw)return http:JSONDecode(raw)end,
             writefile=env.writefile,readfile=env.readfile,isfile=env.isfile,isfolder=env.isfolder,makefolder=env.makefolder,
-            hash=function(bytes)return IO.sha256(bytes)end}
+            hash=function(bytes)return IO.sha256(bytes)end,getApiKey=d.getMediaApiKey}
     end
     local function outputFolder(lease)
         return folder.."/"..lease.kind.."/"..lease.token:gsub("[^%w_%-]","_"):sub(1,140)
@@ -11559,7 +12938,7 @@ function Factory.new(options,d)
                 return failed(stage or "load",{error=short(problem,1000)},stage=="cancelled")
             end
             local ok,encoded=pcall(d.animationCodec.encode,clip,{id=payload.assetId or lease.id,name=payload.name,
-                source=payload.source,actor=payload.actor,origin="automatic_fresh_fetch",exporterVersion="5.8.2",
+                source=payload.source,actor=payload.actor,origin="automatic_fresh_fetch",exporterVersion="5.8.3",
                 note="Observed reference/actor is provenance, not inferred attack logic."},{recoverRigMetadata=true})
             if not borrowed then pcall(function()clip:Destroy()end) end
             if not ok then return failed("animation_encode",{error=short(encoded,1000)},true) end
@@ -11615,17 +12994,21 @@ function Factory.new(options,d)
                 end
             end
             if not doc then return failed("transient_snapshot_missing",{source=payload.source,captureId=payload.captureId},true) end
-            local result=d.vfxBulk.exportDocument(doc,{outputPath=target,profile=K.profile},{
+            local result=d.vfxBulk.exportDocument(doc,{outputPath=target,profile=K.profile,downloadMedia=o.downloadDependencies~=false},{
                 makeDir=d.ensureDirectory,writeFile=d.writeText,jsonEncode=function(value)return http:JSONEncode(value)end,
-                isCancelled=isCancelled,wait=d.wait})
-            outputs[lease.key]={document=doc}
+                isCancelled=isCancelled,wait=d.wait,
+                createMediaSession=type(d.createVfxMediaSession)=="function"and function(path)
+                    return d.createVfxMediaSession(path,{makeDir=d.ensureDirectory,writeFile=d.writeText,
+                        isCancelled=isCancelled,wait=d.wait})
+                end or nil})
             local report=result.manifest or {};local summary=report.summary or {}
-            if (result.fileCount or 0)>0 and result.directory then
+            outputs[lease.key]={document=doc,mediaManaged=type(report.media)=="table"and report.media.requested==true}
+            if (summary.exported or 0)>0 and result.directory then
                 return success({status=report.status,manifest=target.."/vfx_manifest.json",files=result.fileCount,
                     source=payload.source,summary={nodes=summary.nodes,exported=summary.exported,incomplete=summary.incomplete},
-                    emitCallsCaptured=false})
+                    media=report.media,emitCallsCaptured=false})
             end
-            return failed("vfx_write",{status=report.status,manifest=target.."/vfx_manifest.json"})
+            return failed("vfx_write",{status=report.status,manifest=target.."/vfx_manifest.json",media=report.media})
         elseif lease.kind=="sfx" then
             local doc=payload.snapshot or snapshots[payload.snapshotKey] and snapshots[payload.snapshotKey].document
             if not doc then
@@ -11648,10 +13031,14 @@ function Factory.new(options,d)
             return classifyFile(adapter.downloadAndSave(payload.assetId,target,{enabled=o.downloadAudio~=false,
                 isCancelled=isCancelled,maxBytes=16*1024*1024,maxRequests=3}))
         elseif lease.kind=="dependency" then
+            if o.downloadDependencies~=false and type(d.resolveObservedMediaReference)=="function"then
+                return classifyFile(d.resolveObservedMediaReference(payload,target,{makeDir=d.ensureDirectory,
+                    writeFile=d.writeText,isCancelled=isCancelled,wait=d.wait}))
+            end
             local adapter=d.assetResolver.new(fileDeps(),{payload})
             return classifyFile(adapter.resolve(payload,target,{enabled=o.downloadDependencies~=false,isCancelled=isCancelled,maxBytes=32*1024*1024}))
         elseif lease.kind=="inventory" or lease.kind=="evidence" then
-            local path=writeJSON(target.."/observations.json",{format="KITTY-AUTO-OBSERVATIONS",version=1,exporterVersion="5.8.2",
+            local path=writeJSON(target.."/observations.json",{format="KITTY-AUTO-OBSERVATIONS",version=1,exporterVersion="5.8.3",
                 session=session,data=payload,attackNameInferred=false})
             return success({status="saved",file=path,kind=lease.kind})
         end
@@ -11825,7 +13212,7 @@ function Factory.new(options,d)
                 for _,ref in ipairs(extra.document.dependencies or {}) do
                     local aid=ref.assetId or uriId(ref.uri)
                     local kind=(ref.kind=="texture" or ref.kind=="image") and "image" or ref.kind
-                    if aid and (kind=="image" or kind=="mesh") then enqueue(item("dependency",kind..":"..aid,"asset-v1",{assetId=aid,kind=kind},true))
+                    if aid and (kind=="image" or kind=="mesh") and not extra.mediaManaged then enqueue(item("dependency",kind..":"..aid,"asset-v1",{assetId=aid,kind=kind},true))
                     elseif aid and ref.kind=="audio" then enqueue(item("sfx_asset",aid,"asset-v1",{assetId=aid},true)) end
                 end
             end
@@ -12267,7 +13654,7 @@ do
         fitExportDialog()
         if Workspace.CurrentCamera then AddConn(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fitExportDialog)) end
         AddConn(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(fitExportDialog))
-        label(dialog, "KITTY EXPORT | V5.8.2", {
+        label(dialog, "KITTY EXPORT | V5.8.3", {
             Size = UDim2.fromOffset(220,26), Position = UDim2.fromOffset(16, 10), TextSize = 15,
         })
         button(dialog, "X", { Size = UDim2.fromOffset(28, 24), Position = UDim2.new(1, -40, 0, 10), TextColor3 = TH.red }, function()
@@ -12326,7 +13713,7 @@ do
         local configButton = button(dialog, "EXPORTAR CONFIG", {
             Size = UDim2.fromOffset(222, 32), Position = UDim2.fromOffset(502, 128),
         })
-        label(dialog, "EXPORT MANUAL: ANIMAÇÕES, VFX, SFX, 3D MODEL e ALL. SFX/PCD no topo controlam somente os lotes manuais. AUTO tenta arquivos de mídia e PCD disponível; AV vale para ambos.", {
+        label(dialog, "VFX e ALL salvam configuracoes e tentam obter texturas/malhas em assets, com vinculos em media_manifest.json. SFX/PCD controlam os lotes manuais; AV vale para manual e AUTO.", {
             Size = UDim2.new(1, -32, 0, 42), Position = UDim2.fromOffset(16, 160),
             TextSize = 11, TextColor3 = TH.sub, TextWrapped = true,
         })
@@ -13159,6 +14546,9 @@ do
                 runtime=Kitty,exportState=E,io=KittyIO,httpService=HttpService,players=Players,game=game,env=autoEnvironment(),
                 typeof=typeof,normalizeId=portableAnimationId,visitAnimationFields=visitObjectAnimationFields,
                 vfxBulk=E.vfxBulk,vfxCodec=E.vfxCodec,audioBulk=AudioBulk,publicAudio=KittyPublicAudio,
+                createVfxMediaSession=E.createVfxMediaSession,
+                resolveObservedMediaReference=E.resolveObservedMediaReference,
+                getMediaApiKey=KittyMediaAccess.getApiKey,
                 assetResolver=KittyAssetResolver,modelBulk=KittyModelBulk,placeSnapshot=KittyPlaceSnapshot,
                 animationCodec=AnimationCodec,chunkedAnimation=KittyChunkedAnimation,rigBridge=KittyRigBridge,fetchClip=fetchClip,
                 ensureDirectory=ensureDirectory,writeText=writeText,queueFactory=KittyAutoQueue,controllerFactory=KittyAutoController,
@@ -13466,7 +14856,15 @@ do
                 "Validacao de container/readback nao comprova audibilidade nem permissao na experiencia de destino.",
             }
             if animationPath then lines[#lines+1]="Animacoes: "..animationPath end
-            if job.vfxInfo then lines[#lines+1]="VFX: "..tostring(job.vfxInfo.status).." | "..tostring(job.vfxInfo.directory or job.vfxInfo.error or "ver manifesto") end
+            if job.vfxInfo then
+                lines[#lines+1]="VFX: "..tostring(job.vfxInfo.status).." | "..tostring(job.vfxInfo.directory or job.vfxInfo.error or "ver manifesto")
+                local ms=type(job.vfxInfo.media)=="table"and job.vfxInfo.media.summary or nil
+                if ms then
+                    lines[#lines+1]=string.format("Midia VFX: %d imagens | %d malhas brutas | %d OBJ | %d pendentes",
+                        ms.imagesStored or 0,ms.meshesStored or 0,ms.derivedStored or 0,ms.pending or 0)
+                    if ms.authenticationRequired then lines[#lines+1]="Midia VFX requer autenticacao: configure mediaApiKey no loader (README)."end
+                end
+            end
             if job.modelsInfo then lines[#lines+1]="3D: "..tostring(job.modelsInfo.status).." | "..tostring(job.modelsInfo.saved or 0).." .rbxm confirmados." end
             if confirmedPath then lines[#lines+1]="Metadados: "..confirmedPath
             elseif result.text then lines[#lines+1]=clipboardCopied and "Metadados nao confirmados em disco; JSON copiado para salvar manualmente."
@@ -13847,6 +15245,12 @@ do
                 if row.requested then
                     local outcome=row.result or {}
                     lines[#lines+1]=name..": "..tostring(outcome.status)..(outcome.error and (" | "..tostring(outcome.error):sub(1,200)) or "")
+                    local ms=name=="vfx"and type(outcome.media)=="table"and outcome.media.summary or nil
+                    if ms then
+                        lines[#lines+1]=string.format("Midia VFX: %d imagens | %d malhas brutas | %d OBJ | %d pendentes",
+                            ms.imagesStored or 0,ms.meshesStored or 0,ms.derivedStored or 0,ms.pending or 0)
+                        if ms.authenticationRequired then lines[#lines+1]="Midia VFX requer autenticacao: configure mediaApiKey no loader (README)."end
+                    end
                 end
             end
             lines[#lines+1]=written and ("Relatorio global: "..path) or ("Relatorio global nao confirmado: "..tostring(problem))
@@ -13912,7 +15316,7 @@ do
                             local vfxState=vfxManifest.status or "unavailable"
                             if vfxState=="complete" and vfxSummary.total==0 then vfxState="no_assets" end
                             if vfxState=="complete" and not vfxResult.directory then vfxState="partial" end
-                            job.vfxInfo={status=vfxState,directory=vfxResult.directory,fileCount=vfxResult.fileCount,summary=vfxSummary}
+                            job.vfxInfo={status=vfxState,directory=vfxResult.directory,fileCount=vfxResult.fileCount,summary=vfxSummary,media=vfxManifest.media}
                         else job.vfxInfo={status="fatal",error=tostring(vfxResult)}end
                         KittyExportBatch.set(job.batch,"vfx",job.vfxInfo)
                     elseif includeVFX then
@@ -14286,8 +15690,13 @@ do
                 if ok then
                     local m=result.manifest or {}
                     local s=m.summary or {}
-                    reportBox.Text=string.format("VFX: %d grupos salvos.\nPasta: %s\nStatus: %s\nVeja vfx_manifest.json para erros e nomes originais.",
-                        s.exported or 0,tostring(result.directory or target),tostring(m.status or "parcial"))
+                    local ms=type(m.media)=="table"and m.media.summary or {}
+                    reportBox.Text=string.format("VFX: %d grupos salvos.\nMIDIA: %d imagens, %d malhas brutas, %d OBJ, %d cache; %d falhas, %d pendentes.\nPasta: %s\nStatus: %s\nmedia_manifest.json vincula os arquivos aos objetos/propriedades.",
+                        s.exported or 0,ms and ms.imagesStored or 0,ms and ms.meshesStored or 0,ms and ms.derivedStored or 0,ms and ms.reused or 0,
+                        ms and ms.failed or 0,ms and ms.pending or 0,tostring(result.directory or target),tostring(m.status or "parcial"))
+                    if ms and ms.authenticationRequired then
+                        reportBox.Text..="\nMIDIA PENDENTE: configure mediaApiKey no loader (README); os snapshots foram preservados."
+                    end
                     setStatus("VFX: exportacao finalizada; confira o manifesto.",m.status~="complete")
                     progressFill.Size=UDim2.fromScale(1,1)
                 else setStatus("VFX: "..tostring(result),true);reportBox.Text=tostring(result) end
@@ -14472,6 +15881,7 @@ end
 do
     local function unload()
         if not AnimationExport.alive then return end
+        KittyMediaAccess.clear()
         if AnimationExport.auto then pcall(function()AnimationExport.auto:stop("interface_unloaded")end) end
         AnimationExport.cancel("Interface descarregada.")
         if AnimationExport.vfx then pcall(function()AnimationExport.vfx:destroy()end)end

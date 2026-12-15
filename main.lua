@@ -1,4 +1,4 @@
--- Kitty Moveset Studio v5.8.1 | Descoberta por jogo, geração de clipes com poses e exportação em lote.
+-- Kitty Moveset Studio v5.8.2 | Descoberta por jogo, geração de clipes com poses e exportação em lote.
 -- Abra uma vez. O painel usa PlayerGui e o monitor acompanha o respawn.
 -- Relatórios de referências guardam IDs e nomes; poses locais usam o formato GMS-ANIMATION.
 local Players           = game:GetService("Players")
@@ -1029,7 +1029,7 @@ do
     for _, existing in ipairs(guiParent:GetChildren()) do
         if existing.Name == "Kitty_MovesetStudio" and existing:IsA("ScreenGui") and existing:GetAttribute("KittyInternal") == true then
             local revision = existing:GetAttribute("KittyRevision")
-            if revision == "5.8.1" and existing:GetAttribute("KittyAutoCapable")==true then
+            if revision == "5.8.2" and existing:GetAttribute("KittyAutoCapable")==true then
                 local panel = existing:FindFirstChild("Editor")
                 if not reopened and panel and panel:IsA("GuiObject") then
                     existing.Enabled = true
@@ -1058,7 +1058,7 @@ end
 -- Export state: identifiers are strings; no asset access is bypassed.
 local AnimationExport = (function()
     local E = {
-        version = "5.8.1", alive = true, busy = false,
+        version = "5.8.2", alive = true, busy = false,
         tracks = setmetatable({}, { __mode = "k" }),
         observed = {}, lastPlayed = nil, job = nil, statusSink = nil,
     }
@@ -2146,7 +2146,7 @@ end)()
 local KittyManualGate = (function()
 -- Manual jobs depend on live ownership. Historical queue uncertainty is retained,
 -- but it is not treated as evidence of a currently executing native/API call.
-local G={version="5.8.1"}
+local G={version="5.8.2"}
 
 function G.nativeBlock(io)
     local pending=io and io.pendingNative
@@ -2243,10 +2243,16 @@ end)()
 
 -- KITTY_TEST_BEGIN chunked_animation
 local KittyChunkedAnimation = (function()
--- Lossless JSON streaming of an already encoded GMS-ANIMATION payload.
+-- Lossless JSON streaming of a GMS-ANIMATION payload or opt-in GMS-VFX-BUNDLE.
 -- The source tree stays in memory; only the whole large JSON string is avoided.
-local C={format="GMS-ANIMATION-CHUNKED",version=1,partBytes=4*1024*1024,
+local C={format="GMS-ANIMATION-CHUNKED",vfxFormat="GMS-VFX-CHUNKED",version=1,partBytes=4*1024*1024,
     legacyBytes=32*1024*1024,maxReadBytes=512*1024*1024}
+-- Never infer a decoder from untrusted content. Both ends must opt in to VFX.
+local function formats(source)
+    if source==nil or source=="GMS-ANIMATION" then return "GMS-ANIMATION",C.format,"animation.json" end
+    if source=="GMS-VFX-BUNDLE" then return source,C.vfxFormat,"vfx.json" end
+    return nil,nil,nil
+end
 local function integer(value,min,max)
     return type(value)=="number" and value==value and value%1==0 and value>=min and value<=max
 end
@@ -2271,16 +2277,23 @@ function C.stream(value,emit,options)
     options=options or {}
     local encode=assert(options.jsonEncode,"JSON scalar encoder required")
     local active,visited={},0
+    -- Poll cancellation at fixed intervals, but only yield after a 5 ms work slice.
+    -- The clock can be supplied by a local test without relying on real frame timing.
+    local clock=options.clock or os.clock
+    local started=options.yield and clock() or 0
     local function check()
-        visited+=1
-        if visited%256==0 then
+        assert(not options.isCancelled or not options.isCancelled(),"Serialization cancelled")
+        if options.yield and clock()-started>=0.005 then
+            options.yield()
             assert(not options.isCancelled or not options.isCancelled(),"Serialization cancelled")
-            if options.yield then options.yield() end
+            started=clock()
         end
     end
     local walk
     walk=function(item,depth)
-        check();assert(depth<=512,"JSON nesting limit exceeded")
+        visited+=1
+        if visited%256==0 then check() end
+        assert(depth<=512,"JSON nesting limit exceeded")
         local kind=type(item)
         if kind~="table" then
             assert(kind=="string" or kind=="number" or kind=="boolean" or kind=="nil","Non-JSON value in payload")
@@ -2290,23 +2303,28 @@ function C.stream(value,emit,options)
         end
         assert(not active[item],"Cyclic payload table")
         active[item]=true
-        local count,maxIndex,numeric,keys=0,0,true,{}
+        local count,maxIndex,keys=0,0,nil
         for key in pairs(item) do
             count+=1
-            if type(key)=="number" and integer(key,1,9007199254740991) then maxIndex=math.max(maxIndex,key)
-            else numeric=false;assert(type(key)=="string","JSON object keys must be strings") end
-            keys[#keys+1]=key
+            if count%256==0 then check() end
+            if type(key)=="number" and integer(key,1,9007199254740991) then
+                maxIndex=math.max(maxIndex,key)
+            else
+                assert(type(key)=="string","JSON object keys must be strings")
+                if not keys then keys={} end
+                keys[#keys+1]=key
+            end
         end
         if count==0 then
             -- Match this JSON provider's existing empty-table convention.
             emit(encode(item))
-        elseif numeric then
+        elseif not keys then
             assert(maxIndex==count,"Sparse JSON array")
             emit("[")
             for index=1,count do if index>1 then emit(",") end;walk(item[index],depth+1) end
             emit("]")
         else
-            for _,key in ipairs(keys) do assert(type(key)=="string","Mixed JSON table keys") end
+            assert(maxIndex==0,"Mixed JSON table keys")
             table.sort(keys);emit("{")
             for index,key in ipairs(keys) do
                 if index>1 then emit(",") end
@@ -2323,16 +2341,22 @@ end
 function C.writePayload(payload,options)
     options=options or {}
     local out={ok=false,status="in_progress",bytes=0}
+    local source,indexFormat,defaultName=formats(options.sourceFormat)
+    if not source or type(payload)~="table" or payload.format~=source or payload.version~=1 then
+        out.status="partial"
+        out.error=source and ("Expected "..source.." v1 payload") or "Unsupported chunk source format"
+        return out
+    end
     local partLimit=options.partBytes or C.partBytes
     local legacyLimit=options.legacyBytes or C.legacyBytes
     local totalLimit=options.maxBytes or C.maxReadBytes
     assert(integer(partLimit,256,C.partBytes),"Invalid part size")
     assert(integer(legacyLimit,1,C.legacyBytes),"Invalid legacy size")
     assert(integer(totalLimit,1,C.maxReadBytes),"Invalid total byte limit")
-    local fileName=relative(options.fileName or "animation.json")
+    local fileName=relative(options.fileName or defaultName)
     local stem=fileName:gsub("%.json$","")
     local indexName=stem..".chunks.json"
-    local index={format=C.format,version=1,sourceFormat="GMS-ANIMATION",sourceVersion=1,
+    local index={format=indexFormat,version=1,sourceFormat=source,sourceVersion=1,
         serialization="json-concatenation",encoding="utf-8",status="in_progress",
         partSizeLimit=partLimit,totalBytes=0,partCount=0,parts={},metadata=options.metadata or {},
         integrity={mandatoryChecksum="adler32",cryptographic=false,readbackRequired=true},
@@ -2357,6 +2381,7 @@ function C.writePayload(payload,options)
     local function writePart(bytes)
         assert(not options.isCancelled or not options.isCancelled(),"Serialization cancelled")
         local ordinal=#index.parts+1
+        assert(ordinal<=100000,"Chunk count exceeds reconstruction limit")
         local name=string.format("%s.part%06d.bin",stem,ordinal)
         local digest=C.adler32(bytes)
         local descriptor={index=ordinal,file=name,bytes=#bytes,
@@ -2400,10 +2425,10 @@ function C.writePayload(payload,options)
         end
     end
     local ok,problem=pcall(function()
-        assert(type(payload)=="table" and payload.format=="GMS-ANIMATION" and payload.version==1,"Expected GMS-ANIMATION v1 payload")
         if chunked then enableChunks() end
         C.stream(payload,emit,options)
         flushBlock()
+        assert(not options.isCancelled or not options.isCancelled(),"Serialization cancelled")
         if chunked then
             assert(index.totalBytes==total and #index.parts>0,"Incomplete serialized chunk stream")
             checkpoint("complete")
@@ -2434,8 +2459,9 @@ local function digestMatches(bytes,digest)
 end
 function C.readIndex(index,options)
     options=options or {}
-    assert(type(index)=="table" and index.format==C.format and index.version==1,"Invalid chunk index")
-    assert(index.sourceFormat=="GMS-ANIMATION" and index.sourceVersion==1
+    local source,indexFormat=formats(options.sourceFormat)
+    assert(source and type(index)=="table" and index.format==indexFormat and index.version==1,"Invalid chunk index")
+    assert(index.sourceFormat==source and index.sourceVersion==1
         and index.serialization=="json-concatenation" and index.encoding=="utf-8","Unsupported chunk serialization")
     assert(index.status=="complete","Chunk export is not complete")
     local ceiling=options.maxBytes or C.maxReadBytes
@@ -2473,7 +2499,7 @@ function C.readIndex(index,options)
         and type(payloadDigest.value)=="string" and payloadDigest.value:lower()==string.format("%04x%04x",state.b,state.a),"Payload checksum mismatch")
     local raw=table.concat(pieces)
     local document=assert(options.jsonDecode,"JSON decoder required")(raw)
-    assert(type(document)=="table" and document.format=="GMS-ANIMATION" and document.version==1,"Reassembled payload is not GMS-ANIMATION v1")
+    assert(type(document)=="table" and document.format==source and document.version==1,"Reassembled payload is not "..source.." v1")
     return document,raw
 end
 return C
@@ -2491,7 +2517,7 @@ function J.row(item)
 end
 function J.new(manifest,queue,options)
     options=options or {}
-    local journal={sequence=0,manifest=manifest,queue={},lastVerifiedFile=nil}
+    local journal={sequence=0,manifest=manifest,queue={},lastVerifiedFile=nil,lastVerifiedProcessed=0}
     for _,item in ipairs(queue) do journal.queue[#journal.queue+1]=J.row(item) end
     manifest.queue=journal.queue
     function journal:checkpoint(processed,status)
@@ -2520,6 +2546,8 @@ function J.new(manifest,queue,options)
         local saved,problem=write(recoveryPath)
         if not saved then return false,problem end
         self.lastVerifiedFile=recoveryPath
+        self.lastVerifiedProcessed=processed
+        self.lastVerifiedCheckpoint=manifest.checkpoint
         local primary,why=write(mainPath)
         if not primary then return false,why.."; verified recovery: "..recoveryPath end
         self.lastVerifiedFile=mainPath
@@ -2624,7 +2652,7 @@ end
 -- The caller supplies disk/HTTP adapters. This module never plays or records audio.
 local AudioBulk = (function()
     -- Kitty audio exporter; existing GMS data schema stays compatible.
-    local A = { version = "5.8.1", format = "GMS-AUDIO-BUNDLE" }
+    local A = { version = "5.8.2", format = "GMS-AUDIO-BUNDLE" }
     local LIMIT = { nodes = 50000, scanned = 250000, media = 10000, depth = 256,
         curve = 4096, notes = 10000, text = 1024 * 1024, attributes = 512,
         binary = 32 * 1024 * 1024, manifest = 32 * 1024 * 1024, clipboard = 8 * 1024 * 1024 }
@@ -2754,6 +2782,7 @@ local AudioBulk = (function()
         return Kitty:avRoots()
     end
     function A.scan(roots, hooks)
+        local started = os.clock()
         local h = hooks or {}
         local doc = { format = A.format, version = 1, exporterVersion = A.version, profile = h.profile,
             nodes = {}, media = {}, warnings = {}, failures = {},
@@ -2823,7 +2852,11 @@ local AudioBulk = (function()
         end
         local queue, visited, cursor = {}, {}, 1
         local okRoots, selectedRoots, scopeReport = pcall(function() return Kitty:avRoots(roots) end)
-        if not okRoots then fail("scan", selectedRoots); return doc end
+        if not okRoots then
+            fail("scan", selectedRoots)
+            doc.summary.scanSeconds = os.clock() - started
+            return doc
+        end
         doc.scope = scopeReport
         if h.shallow then doc.scope.captureMode="selected_roots_and_public_audio_dependencies" end
         for _, root in ipairs(selectedRoots) do queue[#queue + 1] = root end
@@ -2976,6 +3009,7 @@ local AudioBulk = (function()
         doc.summary.nodes = #doc.nodes; doc.summary.uniqueMedia = #doc.media
         table.sort(doc.media, function(a, b) return #a.assetId == #b.assetId and a.assetId < b.assetId or #a.assetId < #b.assetId end)
         if doc.summary.excludedLiveNodes > 0 then note(doc, "warnings", { stage = "scope", error = "Live input/recorder nodes and their direct wires were excluded." }) end
+        doc.summary.scanSeconds = os.clock() - started
         progress(h, { phase = "scanned", document = doc, summary = doc.summary })
         return doc
     end
@@ -3021,7 +3055,9 @@ local AudioBulk = (function()
     function A.export(options)
         local h = options or {}
         assert(h.mode == nil or h.mode == "metadata", "Este cliente exporta apenas a configuração e os IDs do som.")
+        local started = os.clock()
         local doc = h.snapshot and copyData(h.snapshot) or A.scan(h.roots, h)
+        if not h.snapshot then started = os.clock() end
         assert(doc.format == A.format and doc.version == 1, "Unsupported audio snapshot.")
         denseArray(doc.nodes, LIMIT.nodes); denseArray(doc.media, LIMIT.media)
         local retainedFailures = {}
@@ -3051,52 +3087,56 @@ local AudioBulk = (function()
             for _, raw in ipairs(denseArray(h.retryIds, LIMIT.media)) do local id = A.normalizeId(raw); assert(id, "Invalid retry asset ID."); wanted[id] = true end
         end
         local jsonEncode = h.jsonEncode or function(value) return game:GetService("HttpService"):JSONEncode(value) end
-        local lastJSON
-        local function checkpoint(final)
+        local function metadataReport()
             local ok, encoded = pcall(jsonEncode, doc)
             if not ok or type(encoded) ~= "string" then
                 note(doc, "failures", { stage = "manifest", error = "JSON encoding failed: " .. short(encoded) }); return false
             end
             if #encoded > LIMIT.manifest then note(doc, "failures", { stage = "manifest", error = "Audio manifest exceeds 32 MiB: " .. #encoded }); return false end
-            lastJSON = encoded
             if canWrite then
                 local path = folder .. "/audio_manifest.json"
                 local written, err = invokeWrite(writer.writeFile, path, encoded)
                 if not written then
                     summary.metadataSaved = false
                     note(doc, "failures", { stage = "manifest", error = err })
-                    local retryOK, retryText = pcall(jsonEncode, doc)
-                    if retryOK and type(retryText) == "string" and #retryText <= LIMIT.manifest then lastJSON = retryText end
                     return false
                 end
                 result.manifestPath = path; summary.metadataSaved = true
             end
-            if final then result.text = #encoded <= LIMIT.clipboard and encoded or nil
-                if not result.text then result.textUnavailableReason = "Manifest is larger than the 8 MiB clipboard limit; use the written file." end end
+            result.text = #encoded <= LIMIT.clipboard and encoded or nil
+            if not result.text then result.textUnavailableReason = "Manifest is larger than the 8 MiB clipboard limit." end
             return true
         end
         local ids = {}
         for _, media in ipairs(doc.media) do
-            assert(type(media) == "table" and A.normalizeId(media.assetId), "Invalid media entry.")
-            media.assetId = A.normalizeId(media.assetId)
+            assert(type(media) == "table", "Invalid media entry.")
+            media.assetId = assert(A.normalizeId(media.assetId), "Invalid media entry.")
             assert(not ids[media.assetId], "Duplicate media ID in snapshot."); ids[media.assetId] = true
             media.file, media.bytes, media.extension, media.mime, media.error, media.stage, media.httpStatus = nil, nil, nil, nil, nil, nil, nil
             if wanted and not wanted[media.assetId] then
                 media.status, media.reason = "not_attempted", "Not selected by failed-ID retry."
-            else media.status, media.reason = "metadata_only", "Referência e configuração do som." end
+                summary.notAttempted += 1
+            else
+                media.status, media.reason = "metadata_only", "Referência e configuração do som."
+                summary.metadataOnly += 1
+            end
         end
         if wanted then for id in pairs(wanted) do assert(ids[id], "Retry ID missing from snapshot: " .. id) end end
-        summary.metadataSaved = canWrite and true or false -- serialized as true only if checkpoint succeeds
-        if not checkpoint(false) then summary.metadataSaved = false; summary.stopped = true end
-        for _, media in ipairs(doc.media) do
-            if media.status == "metadata_only" then summary.metadataOnly = summary.metadataOnly + 1
-            elseif media.status == "not_attempted" then summary.notAttempted = summary.notAttempted + 1 end
-        end
-        if not checkpoint(true) then
+        -- All metadata is available now. Serialize the finished counts once.
+        summary.metadataSaved = canWrite and true or false
+        summary.metadataPreparationSeconds = os.clock() - started
+        local reportStarted = os.clock()
+        if not metadataReport() then
             summary.metadataSaved = false
-            result.text = lastJSON and #lastJSON <= LIMIT.clipboard and lastJSON or nil
-            result.textUnavailableReason = "Final manifest update failed; the last checkpoint may be incomplete."
+            summary.stopped = true
+            local retryOK, retryText = pcall(jsonEncode, doc)
+            if retryOK and type(retryText) == "string" and #retryText <= LIMIT.clipboard then
+                result.text = retryText
+            else
+                result.textUnavailableReason = "Audio metadata could not be saved or prepared for copying."
+            end
         end
+        result.metadataReportSeconds = os.clock() - reportStarted
         progress(h, { phase = "complete", document = doc, summary = summary, folder = folder, manifestPath = result.manifestPath })
         return result
     end
@@ -3404,22 +3444,45 @@ function A.run(media, options)
     local doc={format="KITTY-PUBLIC-AUDIO-DOWNLOADS",version=1,status="in_progress",requested=true,
         sourceManifest=o.sourceManifest,source="audio_scanner_media_ids",mediaDecoded=false,
         credentialsSupplied=false,queue={},results={},
-        summary={total=#media,processed=0,saved=0,failed=0,remaining=#media,bytesSaved=0},
+        summary={total=#media,processed=0,saved=0,failed=0,remaining=#media,bytesSaved=0,
+            cancelledRows=0,byStatus={},adapterSeconds=0,reportAttempts=0,reportFailures=0,
+            priorReportBytes=0,priorReportSeconds=0},
         report={status="not_written"},
         limitations={"Anonymous best-effort requests; authorization failures are terminal.",
             "Byte limits apply after a native response; cancellation does not abort a pending native HTTP call.",
-            "Container checks and byte readback do not establish audibility or permissions in another experience."}}
+            "Container checks and byte readback do not establish audibility or permissions in another experience.",
+            "Intermediate reports are periodic. After an interruption, files may be newer than the last report."}}
+    local summary=doc.summary
+    -- At most 32 intermediate reports, plus start and end. Progress remains per row.
+    local step=math.max(16,math.ceil(#media/32))
+    summary.reportInterval=step
+    local reportSeconds,reportBytes=0,0
     for _,entry in ipairs(media) do doc.queue[#doc.queue+1]={assetId=entry.assetId} end
     local path=o.folder.."/audio_downloads.json"
     local function checkpoint()
+        summary.priorReportBytes=reportBytes
+        summary.priorReportSeconds=reportSeconds
+        summary.reportAttempts+=1
+        local started=os.clock()
         doc.report={status="readback_verified",file=path,verification="byte_readback"}
         local ok,why=pcall(function()
             if o.ensureDirectory then assert(o.ensureDirectory(o.folder)~=false,"Audio report folder unavailable") end
             local raw=o.jsonEncode(doc)
             assert(type(raw)=="string" and #raw<=32*1024*1024,"Audio download report encoding/size failure")
             assert(o.writeText(path,raw)~=false,"Audio report writer rejected output")
+            reportBytes+=#raw
         end)
-        if not ok then doc.report={status="write_failed",file=path,error=tostring(why)};doc.status="partial" end
+        reportSeconds+=os.clock()-started
+        if not ok then
+            summary.reportFailures+=1
+            summary.lastReportError=tostring(why):sub(1,500)
+            doc.report={status="write_failed",file=path,error=summary.lastReportError}
+            if doc.status~="cancelled" then doc.status="partial" end
+        end
+        -- The report cannot measure its own write until it has returned.
+        -- Inclusive totals are available in the caller's batch result.
+        doc.report.totalSeconds=reportSeconds
+        doc.report.totalBytes=reportBytes
         return ok
     end
     if not checkpoint() then return doc end
@@ -3428,19 +3491,27 @@ function A.run(media, options)
     end
     for index,entry in ipairs(media) do
         if o.isCancelled and o.isCancelled() then doc.status="cancelled";break end
+        local started=os.clock()
         local ok,row=pcall(o.downloader.downloadAndSave,entry.assetId,o.folder.."/files",{
             enabled=true,maxBytes=16*1024*1024,maxLookupBytes=1024*1024,maxRequests=3,isCancelled=o.isCancelled})
-        if not ok or type(row)~="table" then row={assetId=entry.assetId,status="adapter_error",error=tostring(row):sub(1,500)} end
+        summary.adapterSeconds+=os.clock()-started
+        if not ok or type(row)~="table" or type(row.status)~="string" or row.status=="" then
+            row={assetId=entry.assetId,status="adapter_error",error=tostring(row):sub(1,500)}
+        end
         row.body=nil
+        summary.byStatus[row.status]=(summary.byStatus[row.status] or 0)+1
         doc.results[#doc.results+1]=row
         doc.summary.processed=index;doc.summary.remaining=#media-index
         if row.status=="saved_readback_verified" then
             doc.summary.saved+=1;doc.summary.bytesSaved+=row.bytes or 0
-        elseif row.status=="cancelled" then doc.status="cancelled"
+        elseif row.status=="cancelled" then doc.status="cancelled";summary.cancelledRows+=1
         else doc.summary.failed+=1 end
         if o.onProgress then o.onProgress(doc) end
-        if not checkpoint() then doc.stopped=true;break end
         if doc.status=="cancelled" then break end
+        if index<#media and (index==1 or index%step==0) and not checkpoint() then
+            doc.stopped=true
+            break
+        end
         if o.yield then o.yield() end
     end
     if doc.status=="cancelled" or o.isCancelled and o.isCancelled() then doc.status="cancelled"
@@ -5651,7 +5722,7 @@ end
 local gui = mk("ScreenGui", { Name = "Kitty_MovesetStudio", ResetOnSpawn = false, IgnoreGuiInset = true,
     DisplayOrder = 999998, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
 gui:SetAttribute("KittyInternal",true)
-gui:SetAttribute("KittyRevision","5.8.1")
+gui:SetAttribute("KittyRevision","5.8.2")
 gui:SetAttribute("KittyAutoCapable",true)
 pcall(function() gui.Parent = guiParent() end)
 if not gui.Parent then pcall(function() gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end) end
@@ -5664,7 +5735,7 @@ edge(root, TH.accent, 2)
 -- top bar
 local bar = mk("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = TH.panel, BorderSizePixel = 0 }, root)
 edge(bar, TH.line, 1)
-label(bar, "KITTY MOVESET 5.8.1", { Size = UDim2.new(0, 240, 1, 0), Position = UDim2.fromOffset(10, 0), TextSize = 13 })
+label(bar, "KITTY MOVESET 5.8.2", { Size = UDim2.new(0, 240, 1, 0), Position = UDim2.fromOffset(10, 0), TextSize = 13 })
 local enableBtn = button(bar, masterEnabled and "ENABLED" or "DISABLED",
     { Size = UDim2.fromOffset(78, 22), Position = UDim2.fromOffset(250, 4),
       BackgroundColor3 = masterEnabled and TH.green or TH.card, TextColor3 = masterEnabled and TH.bg or TH.text })
@@ -6418,7 +6489,7 @@ end))
 do
     local modules={}
     modules.codec=(function()
--- GMS VFX Codec v4.0.0. Generated public-property schema; source: Roblox creator-docs.
+-- GMS VFX Codec v4.1.0. Public-property schema from Roblox creator-docs.
 local SCHEMA={["classes"]={["Animation"]={["properties"]={["AnimationId"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"}},["refs"]={},["visual"]=false},["AnimationController"]={["properties"]={},["refs"]={},["visual"]=false},["Animator"]={["properties"]={},["refs"]={},["visual"]=false},["Atmosphere"]={["properties"]={["Color"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["Decay"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["Density"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Glare"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Haze"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Offset"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={},["visual"]=true},["Attachment"]={["properties"]={["CFrame"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["Visible"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true}},["refs"]={},["visual"]=false},["Beam"]={["properties"]={["Brightness"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Color"]={["kind"]="ColorSequence",["robloxType"]="ColorSequence",["serializable"]=true},["CurveSize0"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["CurveSize1"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["FaceCamera"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["LightEmission"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["LightInfluence"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Segments"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["TextureContent"]={["contentType"]="Content",["kind"]="Content",["readFallback"]="Texture",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["TextureLength"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["TextureMode"]={["enumType"]="TextureMode",["kind"]="enum",["robloxType"]="TextureMode",["serializable"]=true,["xmlType"]="token"},["TextureSpeed"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Transparency"]={["kind"]="NumberSequence",["robloxType"]="NumberSequence",["serializable"]=true},["Width0"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Width1"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["ZOffset"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={"Attachment0","Attachment1"},["visual"]=true},["BillboardGui"]={["properties"]={["AlwaysOnTop"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Brightness"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["ClipsDescendants"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["ExtentsOffset"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["ExtentsOffsetWorldSpace"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["LightInfluence"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["MaxDistance"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["ResetOnSpawn"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Size"]={["kind"]="UDim2",["robloxType"]="UDim2",["serializable"]=true},["SizeOffset"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["StudsOffset"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["StudsOffsetWorldSpace"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["ZIndexBehavior"]={["enumType"]="ZIndexBehavior",["kind"]="enum",["robloxType"]="ZIndexBehavior",["serializable"]=true,["xmlType"]="token"}},["refs"]={"Adornee"},["visual"]=false},["BlockMesh"]={["properties"]={["Offset"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["Scale"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["VertexColor"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true}},["refs"]={},["visual"]=false},["BloomEffect"]={["properties"]={["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Intensity"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Size"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Threshold"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={},["visual"]=true},["BlurEffect"]={["properties"]={["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Size"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={},["visual"]=true},["Bone"]={["properties"]={["CFrame"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["Transform"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=false},["Visible"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true}},["refs"]={},["visual"]=false},["BoolValue"]={["properties"]={["Value"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true}},["refs"]={},["visual"]=false},["BrickColorValue"]={["properties"]={["Value"]={["kind"]="BrickColor",["robloxType"]="BrickColor",["serializable"]=true}},["refs"]={},["visual"]=false},["CFrameValue"]={["properties"]={["Value"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true}},["refs"]={},["visual"]=false},["Camera"]={["properties"]={["CFrame"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["CameraType"]={["enumType"]="CameraType",["kind"]="enum",["robloxType"]="CameraType",["serializable"]=true,["xmlType"]="token"},["DiagonalFieldOfView"]={["kind"]="number",["robloxType"]="float",["serializable"]=false,["xmlType"]="float"},["FieldOfView"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["FieldOfViewMode"]={["enumType"]="FieldOfViewMode",["kind"]="enum",["robloxType"]="FieldOfViewMode",["serializable"]=true,["xmlType"]="token"},["Focus"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["HeadLocked"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["HeadScale"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["MaxAxisFieldOfView"]={["kind"]="number",["robloxType"]="float",["serializable"]=false,["xmlType"]="float"}},["refs"]={},["visual"]=false},["Clouds"]={["properties"]={["Color"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["Cover"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Density"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true}},["refs"]={},["visual"]=true},["Color3Value"]={["properties"]={["Value"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true}},["refs"]={},["visual"]=false},["ColorCorrectionEffect"]={["properties"]={["Brightness"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Contrast"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Saturation"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["TintColor"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true}},["refs"]={},["visual"]=true},["CornerWedgePart"]={["properties"]={["Anchored"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["BackSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["BottomSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["CFrame"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["CanCollide"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CanQuery"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CanTouch"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CastShadow"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CollisionGroup"]={["kind"]="string",["robloxType"]="string",["serializable"]=true},["Color"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["CustomPhysicalProperties"]={["kind"]="PhysicalProperties",["robloxType"]="PhysicalProperties",["serializable"]=true},["FrontSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["LeftSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["LocalTransparencyModifier"]={["kind"]="number",["robloxType"]="float",["serializable"]=false,["xmlType"]="float"},["Massless"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Material"]={["enumType"]="Material",["kind"]="enum",["robloxType"]="Material",["serializable"]=true,["xmlType"]="token"},["MaterialVariant"]={["kind"]="string",["robloxType"]="string",["serializable"]=false},["PivotOffset"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["Reflectance"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["RightSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["Size"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["TopSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["Transparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={},["visual"]=false},["CylinderMesh"]={["properties"]={["Offset"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["Scale"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["VertexColor"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true}},["refs"]={},["visual"]=false},["Decal"]={["properties"]={["AutoLocalize"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Color3"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["ColorMapContent"]={["contentType"]="Content",["kind"]="Content",["readFallback"]="Texture",["robloxType"]="Content",["serializable"]=false,["xmlType"]="Content"},["EmissiveMaskContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["EmissiveStrength"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["EmissiveTint"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["Face"]={["enumType"]="NormalId",["kind"]="enum",["robloxType"]="NormalId",["serializable"]=true,["xmlType"]="token"},["MetalnessMap"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["MetalnessMapContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["NormalMap"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["NormalMapContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["ResampleMode"]={["enumType"]="ResamplerMode",["kind"]="enum",["robloxType"]="ResamplerMode",["serializable"]=true,["xmlType"]="token"},["Rotation"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["RoughnessMap"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["RoughnessMapContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["Shiny"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Specular"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["TextureContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["Transparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["UVOffset"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["UVScale"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["ZIndex"]={["kind"]="int",["robloxType"]="int",["serializable"]=true}},["refs"]={},["visual"]=true},["DepthOfFieldEffect"]={["properties"]={["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["FarIntensity"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["FocusDistance"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["InFocusRadius"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["NearIntensity"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={},["visual"]=true},["FileMesh"]={["properties"]={["MeshId"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["Offset"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["Scale"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["TextureId"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["VertexColor"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true}},["refs"]={},["visual"]=false},["Fire"]={["properties"]={["Color"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Heat"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["SecondaryColor"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["Size"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["size"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={},["visual"]=true},["Folder"]={["properties"]={},["refs"]={},["visual"]=false},["Frame"]={["properties"]={["AnchorPoint"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["AutomaticSize"]={["enumType"]="AutomaticSize",["kind"]="enum",["robloxType"]="AutomaticSize",["serializable"]=true,["xmlType"]="token"},["BackgroundColor3"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["BackgroundTransparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["BorderColor3"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["BorderMode"]={["enumType"]="BorderMode",["kind"]="enum",["robloxType"]="BorderMode",["serializable"]=true,["xmlType"]="token"},["BorderSizePixel"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["ClipsDescendants"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["LayoutOrder"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["Position"]={["kind"]="UDim2",["robloxType"]="UDim2",["serializable"]=true},["Rotation"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Size"]={["kind"]="UDim2",["robloxType"]="UDim2",["serializable"]=true},["SizeConstraint"]={["enumType"]="SizeConstraint",["kind"]="enum",["robloxType"]="SizeConstraint",["serializable"]=true,["xmlType"]="token"},["Style"]={["enumType"]="FrameStyle",["kind"]="enum",["robloxType"]="FrameStyle",["serializable"]=true,["xmlType"]="token"},["Visible"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["ZIndex"]={["kind"]="int",["robloxType"]="int",["serializable"]=true}},["refs"]={},["visual"]=false},["Highlight"]={["properties"]={["DepthMode"]={["enumType"]="HighlightDepthMode",["kind"]="enum",["robloxType"]="HighlightDepthMode",["serializable"]=true,["xmlType"]="token"},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["FillColor"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["FillTransparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["OutlineColor"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["OutlineTransparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={"Adornee"},["visual"]=true},["ImageLabel"]={["properties"]={["AnchorPoint"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["AutomaticSize"]={["enumType"]="AutomaticSize",["kind"]="enum",["robloxType"]="AutomaticSize",["serializable"]=true,["xmlType"]="token"},["BackgroundColor3"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["BackgroundTransparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["BorderColor3"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["BorderMode"]={["enumType"]="BorderMode",["kind"]="enum",["robloxType"]="BorderMode",["serializable"]=true,["xmlType"]="token"},["BorderSizePixel"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["ClipsDescendants"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["ImageColor3"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["ImageContent"]={["contentType"]="Content",["kind"]="Content",["readFallback"]="Image",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["ImageRectOffset"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["ImageRectSize"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["ImageTransparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["LayoutOrder"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["Position"]={["kind"]="UDim2",["robloxType"]="UDim2",["serializable"]=true},["ResampleMode"]={["enumType"]="ResamplerMode",["kind"]="enum",["robloxType"]="ResamplerMode",["serializable"]=true,["xmlType"]="token"},["Rotation"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["ScaleType"]={["enumType"]="ScaleType",["kind"]="enum",["robloxType"]="ScaleType",["serializable"]=true,["xmlType"]="token"},["Size"]={["kind"]="UDim2",["robloxType"]="UDim2",["serializable"]=true},["SizeConstraint"]={["enumType"]="SizeConstraint",["kind"]="enum",["robloxType"]="SizeConstraint",["serializable"]=true,["xmlType"]="token"},["SliceCenter"]={["kind"]="Rect",["robloxType"]="Rect",["serializable"]=true},["SliceScale"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["TileSize"]={["kind"]="UDim2",["robloxType"]="UDim2",["serializable"]=true},["Visible"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["ZIndex"]={["kind"]="int",["robloxType"]="int",["serializable"]=true}},["refs"]={},["visual"]=false},["IntValue"]={["properties"]={["Value"]={["kind"]="int",["robloxType"]="int64",["serializable"]=true,["xmlType"]="int64"}},["refs"]={},["visual"]=false},["MeshPart"]={["properties"]={["Anchored"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["BackSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["BottomSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["CFrame"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["CanCollide"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CanQuery"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CanTouch"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CastShadow"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CollisionFidelity"]={["enumType"]="CollisionFidelity",["kind"]="enum",["robloxType"]="CollisionFidelity",["serializable"]=true,["xmlType"]="token"},["CollisionGroup"]={["kind"]="string",["robloxType"]="string",["serializable"]=true},["Color"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["CustomPhysicalProperties"]={["kind"]="PhysicalProperties",["robloxType"]="PhysicalProperties",["serializable"]=true},["DoubleSided"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["FrontSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["LeftSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["LocalTransparencyModifier"]={["kind"]="number",["robloxType"]="float",["serializable"]=false,["xmlType"]="float"},["Massless"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Material"]={["enumType"]="Material",["kind"]="enum",["robloxType"]="Material",["serializable"]=true,["xmlType"]="token"},["MaterialVariant"]={["kind"]="string",["robloxType"]="string",["serializable"]=false},["MeshContent"]={["contentType"]="Content",["kind"]="Content",["readFallback"]="MeshId",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["PivotOffset"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["Reflectance"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["RenderFidelity"]={["enumType"]="RenderFidelity",["kind"]="enum",["robloxType"]="RenderFidelity",["serializable"]=true,["xmlType"]="token"},["RightSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["Size"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["TextureContent"]={["contentType"]="Content",["kind"]="Content",["readFallback"]="TextureID",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["TopSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["Transparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={},["visual"]=false},["Model"]={["properties"]={["LevelOfDetail"]={["enumType"]="ModelLevelOfDetail",["kind"]="enum",["robloxType"]="ModelLevelOfDetail",["serializable"]=true,["xmlType"]="token"},["WorldPivot"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=false}},["refs"]={"PrimaryPart"},["visual"]=false},["Motor6D"]={["properties"]={["C0"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["C1"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Transform"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=false}},["refs"]={"Part0","Part1"},["visual"]=false},["NumberValue"]={["properties"]={["Value"]={["kind"]="number",["robloxType"]="double",["serializable"]=true,["xmlType"]="double"}},["refs"]={},["visual"]=false},["ObjectValue"]={["properties"]={},["refs"]={"Value"},["visual"]=false},["Part"]={["properties"]={["Anchored"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["BackSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["BottomSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["CFrame"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["CanCollide"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CanQuery"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CanTouch"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CastShadow"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CollisionGroup"]={["kind"]="string",["robloxType"]="string",["serializable"]=true},["Color"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["CustomPhysicalProperties"]={["kind"]="PhysicalProperties",["robloxType"]="PhysicalProperties",["serializable"]=true},["FrontSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["LeftSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["LocalTransparencyModifier"]={["kind"]="number",["robloxType"]="float",["serializable"]=false,["xmlType"]="float"},["Massless"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Material"]={["enumType"]="Material",["kind"]="enum",["robloxType"]="Material",["serializable"]=true,["xmlType"]="token"},["MaterialVariant"]={["kind"]="string",["robloxType"]="string",["serializable"]=false},["PivotOffset"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["Reflectance"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["RightSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["Shape"]={["enumType"]="PartType",["kind"]="enum",["robloxType"]="PartType",["serializable"]=true,["xmlType"]="token"},["Size"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["TopSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["Transparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={},["visual"]=false},["ParticleEmitter"]={["properties"]={["Acceleration"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["Brightness"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Color"]={["kind"]="ColorSequence",["robloxType"]="ColorSequence",["serializable"]=true},["Drag"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["EmissionDirection"]={["enumType"]="NormalId",["kind"]="enum",["robloxType"]="NormalId",["serializable"]=true,["xmlType"]="token"},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["FlipbookBlendFrames"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["FlipbookFramerate"]={["kind"]="NumberRange",["robloxType"]="NumberRange",["serializable"]=true},["FlipbookIncompatible"]={["kind"]="string",["robloxType"]="string",["serializable"]=true},["FlipbookLayout"]={["enumType"]="ParticleFlipbookLayout",["kind"]="enum",["robloxType"]="ParticleFlipbookLayout",["serializable"]=true,["xmlType"]="token"},["FlipbookMode"]={["enumType"]="ParticleFlipbookMode",["kind"]="enum",["robloxType"]="ParticleFlipbookMode",["serializable"]=true,["xmlType"]="token"},["FlipbookSizeX"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["FlipbookSizeY"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["FlipbookStartRandom"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Lifetime"]={["kind"]="NumberRange",["robloxType"]="NumberRange",["serializable"]=true},["LightEmission"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["LightInfluence"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["LockedToPart"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Orientation"]={["enumType"]="ParticleOrientation",["kind"]="enum",["robloxType"]="ParticleOrientation",["serializable"]=true,["xmlType"]="token"},["Rate"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["RotSpeed"]={["kind"]="NumberRange",["robloxType"]="NumberRange",["serializable"]=true},["Rotation"]={["kind"]="NumberRange",["robloxType"]="NumberRange",["serializable"]=true},["Shape"]={["enumType"]="ParticleEmitterShape",["kind"]="enum",["robloxType"]="ParticleEmitterShape",["serializable"]=true,["xmlType"]="token"},["ShapeInOut"]={["enumType"]="ParticleEmitterShapeInOut",["kind"]="enum",["robloxType"]="ParticleEmitterShapeInOut",["serializable"]=true,["xmlType"]="token"},["ShapePartial"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["ShapeStyle"]={["enumType"]="ParticleEmitterShapeStyle",["kind"]="enum",["robloxType"]="ParticleEmitterShapeStyle",["serializable"]=true,["xmlType"]="token"},["Size"]={["kind"]="NumberSequence",["robloxType"]="NumberSequence",["serializable"]=true},["Speed"]={["kind"]="NumberRange",["robloxType"]="NumberRange",["serializable"]=true},["SpreadAngle"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["Squash"]={["kind"]="NumberSequence",["robloxType"]="NumberSequence",["serializable"]=true},["TextureContent"]={["contentType"]="Content",["kind"]="Content",["readFallback"]="Texture",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["TimeScale"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Transparency"]={["kind"]="NumberSequence",["robloxType"]="NumberSequence",["serializable"]=true},["VelocityInheritance"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["VelocitySpread"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["WindAffectsDrag"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["ZOffset"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={},["visual"]=true},["ParticleEmitter2D"]={["properties"]={["Acceleration"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["Blend"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Brightness"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Color"]={["kind"]="ColorSequence",["robloxType"]="ColorSequence",["serializable"]=true},["Drag"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["EmissionAngle"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["EmissionMode"]={["enumType"]="ParticleEmitter2DEmissionMode",["kind"]="enum",["robloxType"]="ParticleEmitter2DEmissionMode",["serializable"]=true,["xmlType"]="token"},["EmissionOffset"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["EmissionSpread"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["FlipbookBlendFrames"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["FlipbookFramerate"]={["kind"]="NumberRange",["robloxType"]="NumberRange",["serializable"]=true},["FlipbookLayout"]={["enumType"]="ParticleFlipbookLayout",["kind"]="enum",["robloxType"]="ParticleFlipbookLayout",["serializable"]=true,["xmlType"]="token"},["FlipbookMode"]={["enumType"]="ParticleFlipbookMode",["kind"]="enum",["robloxType"]="ParticleFlipbookMode",["serializable"]=true,["xmlType"]="token"},["FlipbookSizeX"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["FlipbookSizeY"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["FlipbookStartRandom"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Lifetime"]={["kind"]="NumberRange",["robloxType"]="NumberRange",["serializable"]=true},["LightInfluence"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["LockedToParent"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Rate"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["RotSpeed"]={["kind"]="NumberRange",["robloxType"]="NumberRange",["serializable"]=true},["Rotation"]={["kind"]="NumberRange",["robloxType"]="NumberRange",["serializable"]=true},["Size"]={["kind"]="NumberSequence",["robloxType"]="NumberSequence",["serializable"]=true},["Speed"]={["kind"]="NumberRange",["robloxType"]="NumberRange",["serializable"]=true},["SpreadAngle"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Squash"]={["kind"]="NumberSequence",["robloxType"]="NumberSequence",["serializable"]=true},["TextureContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["TimeScale"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Transparency"]={["kind"]="NumberSequence",["robloxType"]="NumberSequence",["serializable"]=true},["ZIndex"]={["kind"]="int",["robloxType"]="int",["serializable"]=true}},["refs"]={},["visual"]=true},["PointLight"]={["properties"]={["Brightness"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Color"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Range"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Shadows"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true}},["refs"]={},["visual"]=true},["RigidConstraint"]={["properties"]={["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true}},["refs"]={"Attachment0","Attachment1"},["visual"]=false},["ScreenGui"]={["properties"]={["ClipToDeviceSafeArea"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["DisplayOrder"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["IgnoreGuiInset"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["ResetOnSpawn"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["SafeAreaCompatibility"]={["enumType"]="SafeAreaCompatibility",["kind"]="enum",["robloxType"]="SafeAreaCompatibility",["serializable"]=true,["xmlType"]="token"},["ScreenInsets"]={["enumType"]="ScreenInsets",["kind"]="enum",["robloxType"]="ScreenInsets",["serializable"]=true,["xmlType"]="token"},["ZIndexBehavior"]={["enumType"]="ZIndexBehavior",["kind"]="enum",["robloxType"]="ZIndexBehavior",["serializable"]=true,["xmlType"]="token"}},["refs"]={},["visual"]=false},["Sky"]={["properties"]={["CelestialBodiesShown"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["MoonAngularSize"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["MoonTextureContent"]={["contentType"]="Content",["kind"]="Content",["readFallback"]="MoonTextureId",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["SkyboxBackContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["SkyboxBk"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["SkyboxDn"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["SkyboxDownContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["SkyboxFrontContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["SkyboxFt"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["SkyboxLeftContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["SkyboxLf"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["SkyboxOrientation"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["SkyboxRightContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["SkyboxRt"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["SkyboxUpContent"]={["contentType"]="Content",["kind"]="Content",["readFallback"]="SkyboxUp",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["StarCount"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["SunAngularSize"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["SunTextureContent"]={["contentType"]="Content",["kind"]="Content",["readFallback"]="SunTextureId",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"}},["refs"]={},["visual"]=true},["Smoke"]={["properties"]={["Color"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Opacity"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["RiseVelocity"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Size"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={},["visual"]=true},["Sound"]={["properties"]={["LoopRegion"]={["kind"]="NumberRange",["robloxType"]="NumberRange",["serializable"]=true},["Looped"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["PlayOnRemove"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["PlaybackRegion"]={["kind"]="NumberRange",["robloxType"]="NumberRange",["serializable"]=true},["PlaybackRegionsEnabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["PlaybackSpeed"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["RollOffMaxDistance"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["RollOffMinDistance"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["RollOffMode"]={["enumType"]="RollOffMode",["kind"]="enum",["robloxType"]="RollOffMode",["serializable"]=true,["xmlType"]="token"},["SoundId"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["Volume"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={"SoundGroup"},["visual"]=false},["SoundGroup"]={["properties"]={["Volume"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={},["visual"]=false},["Sparkles"]={["properties"]={["Color"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["SparkleColor"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true}},["refs"]={},["visual"]=true},["SpecialMesh"]={["properties"]={["MeshId"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["MeshType"]={["enumType"]="MeshType",["kind"]="enum",["robloxType"]="MeshType",["serializable"]=true,["xmlType"]="token"},["Offset"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["Scale"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["TextureId"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["VertexColor"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true}},["refs"]={},["visual"]=false},["SpotLight"]={["properties"]={["Angle"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Brightness"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Color"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Face"]={["enumType"]="NormalId",["kind"]="enum",["robloxType"]="NormalId",["serializable"]=true,["xmlType"]="token"},["Range"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Shadows"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true}},["refs"]={},["visual"]=true},["StringValue"]={["properties"]={["Value"]={["kind"]="string",["robloxType"]="string",["serializable"]=true}},["refs"]={},["visual"]=false},["SunRaysEffect"]={["properties"]={["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Intensity"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Spread"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={},["visual"]=true},["SurfaceAppearance"]={["properties"]={["AlphaMode"]={["enumType"]="AlphaMode",["kind"]="enum",["robloxType"]="AlphaMode",["serializable"]=true,["xmlType"]="token"},["Color"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["ColorMapContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["EmissiveMaskContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["EmissiveStrength"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["EmissiveTint"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["MetalnessMapContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["NormalMapContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["ResampleMode"]={["enumType"]="ResamplerMode",["kind"]="enum",["robloxType"]="ResamplerMode",["serializable"]=true,["xmlType"]="token"},["RoughnessMapContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"}},["refs"]={},["visual"]=true},["SurfaceGui"]={["properties"]={["AlwaysOnTop"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Brightness"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["CanvasSize"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["ClipsDescendants"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Face"]={["enumType"]="NormalId",["kind"]="enum",["robloxType"]="NormalId",["serializable"]=true,["xmlType"]="token"},["LightInfluence"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["PixelsPerStud"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["ResetOnSpawn"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["SizingMode"]={["enumType"]="SurfaceGuiSizingMode",["kind"]="enum",["robloxType"]="SurfaceGuiSizingMode",["serializable"]=true,["xmlType"]="token"},["ToolPunchThroughDistance"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["ZIndexBehavior"]={["enumType"]="ZIndexBehavior",["kind"]="enum",["robloxType"]="ZIndexBehavior",["serializable"]=true,["xmlType"]="token"},["ZOffset"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={"Adornee"},["visual"]=false},["SurfaceLight"]={["properties"]={["Angle"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Brightness"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Color"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Face"]={["enumType"]="NormalId",["kind"]="enum",["robloxType"]="NormalId",["serializable"]=true,["xmlType"]="token"},["Range"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Shadows"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true}},["refs"]={},["visual"]=true},["TextLabel"]={["properties"]={["AnchorPoint"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["AutomaticSize"]={["enumType"]="AutomaticSize",["kind"]="enum",["robloxType"]="AutomaticSize",["serializable"]=true,["xmlType"]="token"},["BackgroundColor3"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["BackgroundTransparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["BorderColor3"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["BorderMode"]={["enumType"]="BorderMode",["kind"]="enum",["robloxType"]="BorderMode",["serializable"]=true,["xmlType"]="token"},["BorderSizePixel"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["ClipsDescendants"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Font"]={["enumType"]="Font",["kind"]="enum",["robloxType"]="Font",["serializable"]=true,["xmlType"]="token"},["LayoutOrder"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["LineHeight"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["MaxVisibleGraphemes"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["Position"]={["kind"]="UDim2",["robloxType"]="UDim2",["serializable"]=true},["RichText"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Rotation"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Size"]={["kind"]="UDim2",["robloxType"]="UDim2",["serializable"]=true},["SizeConstraint"]={["enumType"]="SizeConstraint",["kind"]="enum",["robloxType"]="SizeConstraint",["serializable"]=true,["xmlType"]="token"},["Text"]={["kind"]="string",["robloxType"]="string",["serializable"]=true},["TextColor3"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["TextScaled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["TextSize"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["TextStrokeColor3"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["TextStrokeTransparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["TextTransparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["TextWrapped"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["TextXAlignment"]={["enumType"]="TextXAlignment",["kind"]="enum",["robloxType"]="TextXAlignment",["serializable"]=true,["xmlType"]="token"},["TextYAlignment"]={["enumType"]="TextYAlignment",["kind"]="enum",["robloxType"]="TextYAlignment",["serializable"]=true,["xmlType"]="token"},["Visible"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["ZIndex"]={["kind"]="int",["robloxType"]="int",["serializable"]=true}},["refs"]={},["visual"]=false},["Texture"]={["properties"]={["AutoLocalize"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Color3"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["ColorMapContent"]={["contentType"]="Content",["kind"]="Content",["readFallback"]="Texture",["robloxType"]="Content",["serializable"]=false,["xmlType"]="Content"},["EmissiveMaskContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["EmissiveStrength"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["EmissiveTint"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["Face"]={["enumType"]="NormalId",["kind"]="enum",["robloxType"]="NormalId",["serializable"]=true,["xmlType"]="token"},["MetalnessMap"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["MetalnessMapContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["NormalMap"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["NormalMapContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["OffsetStudsU"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["OffsetStudsV"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["ResampleMode"]={["enumType"]="ResamplerMode",["kind"]="enum",["robloxType"]="ResamplerMode",["serializable"]=true,["xmlType"]="token"},["Rotation"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["RoughnessMap"]={["contentType"]="ContentId",["kind"]="content",["robloxType"]="ContentId",["serializable"]=true,["xmlType"]="Content"},["RoughnessMapContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["Shiny"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Specular"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["StudsPerTileU"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["StudsPerTileV"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["TextureContent"]={["contentType"]="Content",["kind"]="Content",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["Transparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["UVOffset"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["UVScale"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["ZIndex"]={["kind"]="int",["robloxType"]="int",["serializable"]=true}},["refs"]={},["visual"]=true},["Trail"]={["properties"]={["Brightness"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Color"]={["kind"]="ColorSequence",["robloxType"]="ColorSequence",["serializable"]=true},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["FaceCamera"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Lifetime"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["LightEmission"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["LightInfluence"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["MaxLength"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["MinLength"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["TextureContent"]={["contentType"]="Content",["kind"]="Content",["readFallback"]="Texture",["robloxType"]="Content",["serializable"]=true,["xmlType"]="Content"},["TextureLength"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["TextureMode"]={["enumType"]="TextureMode",["kind"]="enum",["robloxType"]="TextureMode",["serializable"]=true,["xmlType"]="token"},["Transparency"]={["kind"]="NumberSequence",["robloxType"]="NumberSequence",["serializable"]=true},["WidthScale"]={["kind"]="NumberSequence",["robloxType"]="NumberSequence",["serializable"]=true}},["refs"]={"Attachment0","Attachment1"},["visual"]=true},["TrussPart"]={["properties"]={["Anchored"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["BackSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["BottomSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["CFrame"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["CanCollide"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CanQuery"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CanTouch"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CastShadow"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CollisionGroup"]={["kind"]="string",["robloxType"]="string",["serializable"]=true},["Color"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["CustomPhysicalProperties"]={["kind"]="PhysicalProperties",["robloxType"]="PhysicalProperties",["serializable"]=true},["FrontSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["LeftSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["LocalTransparencyModifier"]={["kind"]="number",["robloxType"]="float",["serializable"]=false,["xmlType"]="float"},["Massless"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Material"]={["enumType"]="Material",["kind"]="enum",["robloxType"]="Material",["serializable"]=true,["xmlType"]="token"},["MaterialVariant"]={["kind"]="string",["robloxType"]="string",["serializable"]=false},["PivotOffset"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["Reflectance"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["RightSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["Size"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["Style"]={["enumType"]="Style",["kind"]="enum",["robloxType"]="Style",["serializable"]=true,["xmlType"]="token"},["TopSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["Transparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={},["visual"]=false},["UICorner"]={["properties"]={["BottomLeftRadius"]={["kind"]="UDim",["robloxType"]="UDim",["serializable"]=true},["BottomRightRadius"]={["kind"]="UDim",["robloxType"]="UDim",["serializable"]=true},["CornerRadius"]={["kind"]="UDim",["robloxType"]="UDim",["serializable"]=true},["TopLeftRadius"]={["kind"]="UDim",["robloxType"]="UDim",["serializable"]=true},["TopRightRadius"]={["kind"]="UDim",["robloxType"]="UDim",["serializable"]=true}},["refs"]={},["visual"]=true},["UIGradient"]={["properties"]={["Color"]={["kind"]="ColorSequence",["robloxType"]="ColorSequence",["serializable"]=true},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Offset"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["Rotation"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["TileMode"]={["enumType"]="GradientTileMode",["kind"]="enum",["robloxType"]="GradientTileMode",["serializable"]=true,["xmlType"]="token"},["Transparency"]={["kind"]="NumberSequence",["robloxType"]="NumberSequence",["serializable"]=true},["Type"]={["enumType"]="GradientType",["kind"]="enum",["robloxType"]="GradientType",["serializable"]=true,["xmlType"]="token"}},["refs"]={},["visual"]=true},["UIStroke"]={["properties"]={["ApplyStrokeMode"]={["enumType"]="ApplyStrokeMode",["kind"]="enum",["robloxType"]="ApplyStrokeMode",["serializable"]=true,["xmlType"]="token"},["BorderOffset"]={["kind"]="UDim",["robloxType"]="UDim",["serializable"]=true},["BorderStrokePosition"]={["enumType"]="BorderStrokePosition",["kind"]="enum",["robloxType"]="BorderStrokePosition",["serializable"]=true,["xmlType"]="token"},["Color"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["LineJoinMode"]={["enumType"]="LineJoinMode",["kind"]="enum",["robloxType"]="LineJoinMode",["serializable"]=true,["xmlType"]="token"},["StrokeSizingMode"]={["enumType"]="StrokeSizingMode",["kind"]="enum",["robloxType"]="StrokeSizingMode",["serializable"]=true,["xmlType"]="token"},["Thickness"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Transparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["ZIndex"]={["kind"]="int",["robloxType"]="int",["serializable"]=true}},["refs"]={},["visual"]=true},["Vector3Value"]={["properties"]={["Value"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true}},["refs"]={},["visual"]=false},["ViewportFrame"]={["properties"]={["Ambient"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["AnchorPoint"]={["kind"]="Vector2",["robloxType"]="Vector2",["serializable"]=true},["AutomaticSize"]={["enumType"]="AutomaticSize",["kind"]="enum",["robloxType"]="AutomaticSize",["serializable"]=true,["xmlType"]="token"},["BackgroundColor3"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["BackgroundTransparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["BorderColor3"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["BorderMode"]={["enumType"]="BorderMode",["kind"]="enum",["robloxType"]="BorderMode",["serializable"]=true,["xmlType"]="token"},["BorderSizePixel"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["ClipsDescendants"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["ImageColor3"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["ImageTransparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["LayoutOrder"]={["kind"]="int",["robloxType"]="int",["serializable"]=true},["LightColor"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["LightDirection"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["Position"]={["kind"]="UDim2",["robloxType"]="UDim2",["serializable"]=true},["Rotation"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["Size"]={["kind"]="UDim2",["robloxType"]="UDim2",["serializable"]=true},["SizeConstraint"]={["enumType"]="SizeConstraint",["kind"]="enum",["robloxType"]="SizeConstraint",["serializable"]=true,["xmlType"]="token"},["Visible"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["ZIndex"]={["kind"]="int",["robloxType"]="int",["serializable"]=true}},["refs"]={"CurrentCamera"},["visual"]=false},["WedgePart"]={["properties"]={["Anchored"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["BackSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["BottomSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["CFrame"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["CanCollide"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CanQuery"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CanTouch"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CastShadow"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["CollisionGroup"]={["kind"]="string",["robloxType"]="string",["serializable"]=true},["Color"]={["kind"]="Color3",["robloxType"]="Color3",["serializable"]=true},["CustomPhysicalProperties"]={["kind"]="PhysicalProperties",["robloxType"]="PhysicalProperties",["serializable"]=true},["FrontSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["LeftSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["LocalTransparencyModifier"]={["kind"]="number",["robloxType"]="float",["serializable"]=false,["xmlType"]="float"},["Massless"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true},["Material"]={["enumType"]="Material",["kind"]="enum",["robloxType"]="Material",["serializable"]=true,["xmlType"]="token"},["MaterialVariant"]={["kind"]="string",["robloxType"]="string",["serializable"]=false},["PivotOffset"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["Reflectance"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"},["RightSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["Size"]={["kind"]="Vector3",["robloxType"]="Vector3",["serializable"]=true},["TopSurface"]={["enumType"]="SurfaceType",["kind"]="enum",["robloxType"]="SurfaceType",["serializable"]=true,["xmlType"]="token"},["Transparency"]={["kind"]="number",["robloxType"]="float",["serializable"]=true,["xmlType"]="float"}},["refs"]={},["visual"]=false},["Weld"]={["properties"]={["C0"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["C1"]={["kind"]="CFrame",["robloxType"]="CFrame",["serializable"]=true},["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true}},["refs"]={"Part0","Part1"},["visual"]=false},["WeldConstraint"]={["properties"]={["Enabled"]={["kind"]="bool",["robloxType"]="boolean",["serializable"]=true}},["refs"]={"Part0","Part1"},["visual"]=false},["WorldModel"]={["properties"]={},["refs"]={},["visual"]=false}},["enums"]={["AlphaMode"]={["Opaque"]=3,["Overlay"]=0,["TintMask"]=2,["Transparency"]=1},["ApplyStrokeMode"]={["Border"]=1,["Contextual"]=0},["AutomaticSize"]={["None"]=0,["X"]=1,["XY"]=3,["Y"]=2},["BorderMode"]={["Inset"]=2,["Middle"]=1,["Outline"]=0},["BorderStrokePosition"]={["Center"]=1,["Inner"]=2,["Outer"]=0},["CameraType"]={["Attach"]=1,["Custom"]=5,["Fixed"]=0,["Follow"]=4,["Orbital"]=7,["Scriptable"]=6,["Track"]=3,["Watch"]=2},["CollisionFidelity"]={["Box"]=2,["Default"]=0,["Hull"]=1,["PreciseConvexDecomposition"]=3,["Tunable"]=4},["FieldOfViewMode"]={["Diagonal"]=1,["MaxAxis"]=2,["Vertical"]=0},["Font"]={["AmaticSC"]=21,["Antique"]=15,["Arcade"]=13,["Arial"]=1,["ArialBold"]=2,["Arimo"]=50,["ArimoBold"]=51,["Bangers"]=22,["Bodoni"]=7,["BuilderSans"]=46,["BuilderSansBold"]=48,["BuilderSansExtraBold"]=49,["BuilderSansMedium"]=47,["Cartoon"]=9,["Code"]=10,["Creepster"]=23,["DenkOne"]=24,["Fantasy"]=14,["Fondamento"]=25,["FredokaOne"]=26,["Garamond"]=8,["Gotham"]=17,["GothamBlack"]=20,["GothamBold"]=19,["GothamMedium"]=18,["GrenzeGotisch"]=27,["Highway"]=11,["IndieFlower"]=28,["JosefinSans"]=29,["Jura"]=30,["Kalam"]=31,["Legacy"]=0,["LuckiestGuy"]=32,["Merriweather"]=33,["Michroma"]=34,["Nunito"]=35,["Oswald"]=36,["PatrickHand"]=37,["PermanentMarker"]=38,["Roboto"]=39,["RobotoCondensed"]=40,["RobotoMono"]=41,["Sarpanch"]=42,["SciFi"]=12,["SourceSans"]=3,["SourceSansBold"]=4,["SourceSansItalic"]=6,["SourceSansLight"]=5,["SourceSansSemibold"]=16,["SpecialElite"]=43,["TitilliumWeb"]=44,["Ubuntu"]=45,["Unknown"]=100},["FrameStyle"]={["ChatBlue"]=1,["ChatGreen"]=4,["ChatRed"]=5,["Custom"]=0,["DropShadow"]=6,["RobloxRound"]=3,["RobloxSquare"]=2},["GradientTileMode"]={["Clamp"]=0,["Mirror"]=2,["Repeat"]=1},["GradientType"]={["Conical"]=2,["Elliptical"]=3,["Linear"]=0,["Radial"]=1},["HighlightDepthMode"]={["AlwaysOnTop"]=0,["Occluded"]=1},["LineJoinMode"]={["Bevel"]=1,["Miter"]=2,["Round"]=0},["Material"]={["Air"]=1792,["Asphalt"]=1376,["Basalt"]=788,["Brick"]=848,["Cardboard"]=2304,["Carpet"]=2305,["CeramicTiles"]=2306,["ClayRoofTiles"]=2307,["Cobblestone"]=880,["Concrete"]=816,["CorrodedMetal"]=1040,["CrackedLava"]=804,["DiamondPlate"]=1056,["Fabric"]=1312,["Foil"]=1072,["ForceField"]=1584,["Glacier"]=1552,["Glass"]=1568,["Granite"]=832,["Grass"]=1280,["Ground"]=1360,["Ice"]=1536,["LeafyGrass"]=1284,["Leather"]=2309,["Limestone"]=820,["Marble"]=784,["Metal"]=1088,["Mud"]=1344,["Neon"]=288,["Pavement"]=836,["Pebble"]=864,["Plaster"]=2310,["Plastic"]=256,["Rock"]=896,["RoofShingles"]=2308,["Rubber"]=2311,["Salt"]=1392,["Sand"]=1296,["Sandstone"]=912,["Slate"]=800,["SmoothPlastic"]=272,["Snow"]=1328,["Water"]=2048,["Wood"]=512,["WoodPlanks"]=528},["MeshType"]={["Brick"]=6,["CornerWedge"]=11,["Cylinder"]=4,["FileMesh"]=5,["Head"]=0,["ParallelRamp"]=9,["Prism"]=7,["Pyramid"]=8,["RightAngleRamp"]=10,["Sphere"]=3,["Torso"]=1,["Wedge"]=2},["ModelLevelOfDetail"]={["Automatic"]=0,["Disabled"]=2,["SLIM"]=4,["StreamingMesh"]=1},["NormalId"]={["Back"]=2,["Bottom"]=4,["Front"]=5,["Left"]=3,["Right"]=0,["Top"]=1},["PartType"]={["Ball"]=0,["Block"]=1,["CornerWedge"]=4,["Cylinder"]=2,["Wedge"]=3},["ParticleEmitter2DEmissionMode"]={["BoundingBox"]=1,["Point"]=0},["ParticleEmitterShape"]={["Box"]=0,["Cylinder"]=2,["Disc"]=3,["Sphere"]=1},["ParticleEmitterShapeInOut"]={["InAndOut"]=2,["Inward"]=1,["Outward"]=0},["ParticleEmitterShapeStyle"]={["Surface"]=1,["Volume"]=0},["ParticleFlipbookLayout"]={["Custom"]=4,["Grid2x2"]=1,["Grid4x4"]=2,["Grid8x8"]=3,["None"]=0},["ParticleFlipbookMode"]={["Loop"]=0,["OneShot"]=1,["PingPong"]=2,["Random"]=3},["ParticleOrientation"]={["FacingCamera"]=0,["FacingCameraWorldUp"]=1,["VelocityParallel"]=2,["VelocityPerpendicular"]=3},["RenderFidelity"]={["Automatic"]=0,["Performance"]=2,["Precise"]=1},["ResamplerMode"]={["Default"]=0,["Pixelated"]=1},["RollOffMode"]={["Inverse"]=0,["InverseTapered"]=3,["Linear"]=1,["LinearSquare"]=2},["SafeAreaCompatibility"]={["FullscreenExtension"]=1,["None"]=0},["ScaleType"]={["Crop"]=4,["Fit"]=3,["Slice"]=1,["Stretch"]=0,["Tile"]=2},["ScreenInsets"]={["CoreUISafeInsets"]=2,["DeviceSafeInsets"]=1,["None"]=0,["TopbarSafeInsets"]=3},["SizeConstraint"]={["RelativeXX"]=1,["RelativeXY"]=0,["RelativeYY"]=2},["StrokeSizingMode"]={["FixedSize"]=0,["ScaledSize"]=1},["Style"]={["AlternatingSupports"]=0,["BridgeStyleSupports"]=1,["NoSupports"]=2},["SurfaceGuiSizingMode"]={["FixedSize"]=0,["PixelsPerStud"]=1},["SurfaceType"]={["Glue"]=1,["Hinge"]=6,["Inlet"]=4,["Motor"]=7,["Smooth"]=0,["SmoothNoOutlines"]=10,["SteppingMotor"]=8,["Studs"]=3,["Universal"]=5,["Weld"]=2},["TextXAlignment"]={["Center"]=2,["Left"]=0,["Right"]=1},["TextYAlignment"]={["Bottom"]=2,["Center"]=1,["Top"]=0},["TextureMode"]={["Static"]=2,["Stretch"]=0,["Wrap"]=1},["ZIndexBehavior"]={["Global"]=0,["Sibling"]=1}}}
 -- Additive metadata coverage; this does not manufacture CSG/mesh payloads.
 do
@@ -6449,6 +6520,17 @@ do
         return entry
     end
     inherit("ManualWeld","Weld")
+    -- Existing configuration and numeric sound settings. No media payload.
+    inherit("Configuration","Folder")
+    local function soundEffect(name,parameters)
+        local props={Enabled=field("bool"),Priority=field("int")}
+        for _,key in ipairs(parameters) do props[key]=field("number") end
+        inherit(name,"Folder",props)
+    end
+    soundEffect("PitchShiftSoundEffect",{"Octave"})
+    soundEffect("ReverbSoundEffect",{"DecayTime","Density","Diffusion","DryLevel","WetLevel"})
+    soundEffect("DistortionSoundEffect",{"Level"})
+    soundEffect("EqualizerSoundEffect",{"HighGain","LowGain","MidGain"})
     local union=inherit("UnionOperation","Part",{UsePartColor=field("bool"),
         RenderFidelity=field("Enum","RenderFidelity"),CollisionFidelity=field("Enum","CollisionFidelity")})
     union.properties.Shape=nil;union.properties.FormFactor=nil
@@ -6464,7 +6546,7 @@ do
 end
 -- Shared data-only codec. The generated schema comes from Roblox creator-docs.
 -- No script source, method hooks, hidden buffers or asset contents are read.
-local C = { version="4.0.0", schema=SCHEMA.classes, enums=SCHEMA.enums,
+local C = { version="4.1.0", schema=SCHEMA.classes, enums=SCHEMA.enums,
     spec={}, refs={}, visualClasses={}, limits={text=1024*1024, attributes=512, tags=256, keypoints=256} }
 local function finite(value)
     return type(value)=="number" and value==value and value>-math.huge and value<math.huge
@@ -6477,6 +6559,66 @@ local function stringValue(value,limit)
     assert(type(value)=="string" and #value<=(limit or C.limits.text), "Texto invalido ou acima do limite.")
     if utf8 and utf8.len then assert(utf8.len(value), "Texto UTF-8 invalido.") end
     return value
+end
+C.validateText=stringValue
+function C.textPreview(value,limit)
+    local raw=tostring(value)
+    local text=raw:sub(1,limit or 600)
+    if utf8 and utf8.len and not utf8.len(text)then
+        if utf8.len(raw)then
+            for _=1,3 do
+                text=text:sub(1,-2)
+                if utf8.len(text)then return text end
+            end
+        end
+        return (text:gsub("[^%g ]",function(char)return string.format("\\x%02X",string.byte(char))end))
+    end
+    return text
+end
+-- Attributes can contain byte strings. Keep their bytes in a typed JSON value.
+-- Names, paths and asset URIs still require text and use stringValue directly.
+local B64_ALPHABET="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local B64_ENCODE,B64_DECODE={},{}
+for index=1,64 do
+    local char=B64_ALPHABET:sub(index,index)
+    B64_ENCODE[index-1]=char
+    B64_DECODE[string.byte(char)]=index-1
+end
+local function encodeBytes(value)
+    local output={}
+    for index=1,#value,3 do
+        local a,b,c=string.byte(value,index,index+2)
+        output[#output+1]=B64_ENCODE[math.floor(a/4)]
+            ..B64_ENCODE[(a%4)*16+math.floor((b or 0)/16)]
+            ..(b and B64_ENCODE[(b%16)*4+math.floor((c or 0)/64)]or"=")
+            ..(c and B64_ENCODE[c%64]or"=")
+    end
+    return {type="BinaryString",encoding="base64",byteLength=#value,data=table.concat(output)}
+end
+local function decodeBytes(value)
+    local length=value.byteLength
+    assert(type(length)=="number"and length%1==0 and length>=0 and length<=C.limits.text,"Tamanho binario invalido.")
+    local data=value.data
+    assert(value.encoding=="base64"and type(data)=="string"and #data==4*math.ceil(length/3),"Representacao binaria invalida.")
+    local output={}
+    for index=1,#data,4 do
+        local a,b,c,d=string.byte(data,index,index+3)
+        local va,vb,vc,vd=B64_DECODE[a],B64_DECODE[b],B64_DECODE[c],B64_DECODE[d]
+        local last=index+3==#data
+        local remaining=last and (length%3==0 and 3 or length%3)or 3
+        assert(va and vb,"Caractere base64 invalido.")
+        if remaining==1 then
+            assert(c==61 and d==61 and vb%16==0,"Padding base64 invalido.")
+            output[#output+1]=string.char(va*4+math.floor(vb/16))
+        elseif remaining==2 then
+            assert(vc and d==61 and vc%4==0,"Padding base64 invalido.")
+            output[#output+1]=string.char(va*4+math.floor(vb/16),(vb%16)*16+math.floor(vc/4))
+        else
+            assert(vc and vd,"Caractere base64 invalido.")
+            output[#output+1]=string.char(va*4+math.floor(vb/16),(vb%16)*16+math.floor(vc/4),(vc%4)*64+vd)
+        end
+    end
+    return table.concat(output)
 end
 local function array(value,max)
     assert(type(value)=="table", "Lista esperada.")
@@ -6513,7 +6655,11 @@ function C.encodeValue(value)
     local kind=typeOf(value)
     if kind=="nil" then return nil end
     if kind=="boolean" then return value end
-    if kind=="string" then return stringValue(value) end
+    if kind=="string" then
+        assert(#value<=C.limits.text,"String acima do limite.")
+        if utf8 and utf8.len and not utf8.len(value)then return encodeBytes(value)end
+        return value
+    end
     if kind=="number" then return number(value) end
     if kind=="EnumItem" then
         return {type="Enum",enumType=tostring(value.EnumType):gsub("^Enum%.",""),name=value.Name,value=number(value.Value)}
@@ -6568,6 +6714,7 @@ function C.decodeValue(value)
     if kind=="number" then return number(value) end
     assert(kind=="table" and type(value.type)=="string", "Valor tipado invalido.")
     local tag=value.type
+    if tag=="BinaryString"then return decodeBytes(value)end
     if tag=="Enum" then
         stringValue(value.enumType,128);stringValue(value.name,128)
         local enumType=Enum[value.enumType]
@@ -6594,7 +6741,7 @@ function C.decodeValue(value)
         for index,point in ipairs(points) do
             assert(type(point)=="table","Keypoint invalido.")
             local time=number(point.time)
-            assert(time>=0 and time<=1 and time>previous,"Tempos de keypoint devem ser crescentes.")
+            assert(time>=0 and time<=1 and time>=previous,"Tempos de keypoint devem estar em ordem nao decrescente.")
             previous=time
             if tag=="NumberSequence" then
                 local envelope=number(point.envelope or 0)
@@ -6654,7 +6801,7 @@ end
 function C.snapshot(object)
     local warnings={}
     local function warning(stage,field,message)
-        warnings[#warnings+1]={stage=stage,property=field,error=tostring(message):sub(1,600)}
+        warnings[#warnings+1]={stage=stage,property=field and C.textPreview(field,256),error=C.textPreview(message,600)}
     end
     local ok,className=pcall(function()return object.ClassName end)
     if not ok or not C.supportedClass(className) then
@@ -6745,7 +6892,7 @@ local Factory = {}
 
 function Factory.new(codec)
     assert(type(codec)=="table" and type(codec.snapshot)=="function", "VFXCodec ausente.")
-    local B={version="5.8.1",format="GMS-VFX-BUNDLE"}
+    local B={version="5.8.2",format="GMS-VFX-BUNDLE"}
     local LIMIT={scanned=250000,effects=5000,nodes=20000,totalNodes=200000,
         warnings=10000,depth=128,bundleBytes=32*1024*1024,clipboardBytes=8*1024*1024,
         captureNodes=10000,events=100000,connections=25000,captureSeconds=60}
@@ -6780,7 +6927,9 @@ function Factory.new(codec)
         SunTextureId="texture",MoonTextureId="texture"}
     local function finite(v)return type(v)=="number" and v==v and v>-math.huge and v<math.huge end
     local function compact(s)return tostring(s or ""):lower():gsub("[^%w]","")end
-    local function short(s)return tostring(s):sub(1,1000)end
+    local function short(s)
+        return codec and codec.textPreview and codec.textPreview(s,1000)or tostring(s):sub(1,1000)
+    end
     local function clock(h)return h.now and h.now() or os.clock()end
     local function profileOf(opts)
         local original=type(opts and opts.profile)=="table"and opts.profile or {}
@@ -6869,6 +7018,8 @@ function Factory.new(codec)
             local class=assert(classOf(object),"Instancia removida durante leitura do caminho.")
             if class=="DataModel"then return {}end
             local name=nameOf(object);assert(#name<=4096,"Nome excede 4096 bytes.")
+            if codec.validateText then codec.validateText(name,4096)
+            elseif utf8 and utf8.len then assert(utf8.len(name),"Nome no caminho contem UTF-8 invalido.")end
             local parent=parentOf(object)
             local result,occurrence={},1
             if parent then
@@ -6961,9 +7112,34 @@ function Factory.new(codec)
         if mode=="search"then assert(compact(opts.query)~="","Informe um nome na busca VFX.")end
         local roots,scopeReport=Kitty:avRoots(opts.roots)
         local rootSet={};for _,root in ipairs(roots) do rootSet[root]=true end
-        local report={scope=scopeReport,warnings={},failures={},summary={scanned=0,effects=0,scanIncomplete=false,excludedScripts=0}}
+        local report={scope=scopeReport,warnings={},failures={},summary={scanned=0,effects=0,scanIncomplete=false,
+            excludedScripts=0,coveredCandidatesSkipped=0,groupLimitOmitted=0}}
         local queue,visited,candidates,candidateSet={}, {},{},{}
+        local coveredCandidates={}
+        local function countCovered(object)
+            if not coveredCandidates[object]then
+                coveredCandidates[object]=true
+                report.summary.coveredCandidatesSkipped+=1
+            end
+        end
         local pathOf,pathKey=pathTools()
+        local function covered(object)
+            local ancestor=parentOf(object)
+            for _=1,LIMIT.depth do
+                if not ancestor then return false end
+                if candidateSet[ancestor]then countCovered(object);return true end
+                ancestor=parentOf(ancestor)
+            end
+            return false
+        end
+        local function compactCandidates()
+            local retained,set={},{}
+            for index,object in ipairs(candidates)do
+                if not covered(object)then retained[#retained+1]=object;set[object]=true end
+                if index%250==0 then pause(h)end
+            end
+            candidates,candidateSet=retained,set
+        end
         for _,root in ipairs(roots)do queue[#queue+1]=root end
         local cursor=1
         while cursor<=#queue do
@@ -6979,9 +7155,20 @@ function Factory.new(codec)
                     end
                     if seed(object)or querySeed(object,mode,opts.query)then
                         local root=effectRoot(object,rootSet)
-                        if root and not candidateSet[root]and matches(root,mode,opts.query)then
+                        if root and not candidateSet[root]and not covered(root)and matches(root,mode,opts.query)then
                             candidateSet[root]=true;candidates[#candidates+1]=root
-                            if #candidates>LIMIT.effects then report.summary.scanIncomplete=true;append(report,"failures",{stage="scan",error="Limite de 5000 grupos de VFX atingido."});break end
+                            if #candidates>LIMIT.effects then
+                                -- The limit applies to distinct groups after the same
+                                -- ancestor filtering used below, with no change of scope.
+                                compactCandidates()
+                                if #candidates>LIMIT.effects then
+                                    report.summary.groupLimitOmitted=#candidates-LIMIT.effects
+                                    while #candidates>LIMIT.effects do candidateSet[table.remove(candidates)]=nil end
+                                    report.summary.scanIncomplete=true
+                                    append(report,"failures",{stage="scan",error="Limite de 5000 grupos distintos de VFX atingido; descoberta parcial."})
+                                    break
+                                end
+                            end
                         end
                     end
                     local children,err=childrenOf(object)
@@ -6999,7 +7186,8 @@ function Factory.new(codec)
                 if candidateSet[ancestor]then covered=true;break end
                 ancestor=parentOf(ancestor)
             end
-            if not covered then
+            if covered then countCovered(object)
+            else
                 local ok,path=pcall(pathOf,object)
                 if ok then filtered[#filtered+1]={object=object,path=path,name=nameOf(object),category=category(object),sortKey=pathKey(path)}
                 else report.summary.scanIncomplete=true;append(report,"failures",{stage="path",error=short(path)})end
@@ -7015,7 +7203,7 @@ function Factory.new(codec)
             treeIncluded={},externalTargets={},geometryRead={},referenceWarnings={}}
         context.pathOf,context.pathKey=pathTools()
         function context:warning(stage,message,key,property)
-            append(doc,"warnings",{stage=stage,error=short(message),nodeKey=key,property=property})
+            append(doc,"warnings",{stage=stage,error=short(message),nodeKey=key,property=property and short(property)})
         end
         function context:include(object)
             if self.keys[object]then return self.keys[object]end
@@ -7272,18 +7460,66 @@ function Factory.new(codec)
         if h.jsonEncode then return h.jsonEncode end
         return function(value)return game:GetService("HttpService"):JSONEncode(value)end
     end
+    -- Keep diagnostics separate from failed groups. A scan/manifest error
+    -- does not invalidate an otherwise successfully written document.
+    local function updateVfxTotals(manifest,fileCount,snapshotNodes)
+        local s=manifest.summary
+        s.unprocessed=math.max(0,s.total-s.processed)
+        s.fileCount=fileCount
+        s.snapshotNodes=snapshotNodes
+        s.unstoredNodes=snapshotNodes-s.nodes
+        s.failed=s.processed-s.exported
+        s.issueCount=#manifest.failures
+        s.binaryAssetsDownloaded=0
+    end
+    local function resetVfxStoredTotals(s)
+        s.exported=0
+        s.nodes=0
+        s.partial=0
+        s.uiOnly=0
+        s.assetReferences=0
+        s.chunkedGroups=0
+    end
+    local function countVfxStored(s,doc)
+        s.exported+=1
+        s.nodes+=#doc.nodes
+        s.assetReferences+=#(doc.dependencies or {})
+        if doc.status=="partial" or doc.summary.incomplete or doc.summary.cancelled then
+            s.partial+=1
+            s.incomplete=true
+        end
+        -- Count pure UI decoration groups, never a mixed rig with UI children.
+        if #doc.nodes==0 then return end
+        for _,node in ipairs(doc.nodes)do
+            local class=node.className
+            if class~="UICorner" and class~="UIStroke" and class~="UIGradient" then return end
+        end
+        s.uiOnly+=1
+    end
     local function exportDocuments(documents,manifest,opts,h)
         local encode=serializer(h)
+        local started=clock(h)
+        local lastYield,lastProgress,lastCheckpoint=started,started,started
+        local checkpointEvery=math.max(10,math.ceil(#documents/64))
+        local timing={scope="vfx_export_before_final_report",snapshotSeconds=0,encodeSeconds=0,chunkSeconds=0,
+            fileSeconds=0,checkpointSeconds=0,yieldSeconds=0,totalSeconds=0}
+        manifest.summary.timing=timing
+        manifest.summary.checkpointInterval=checkpointEvery
         local directory=opts.outputPath and validateOutput(opts.outputPath)or nil
         local disk=directory and type(h.writeFile)=="function"
         if not disk then directory=nil end
+        local function writeFile(path,bytes)
+            assert(h.writeFile(path,bytes)~=false,"Gravacao recusada em "..path)
+        end
         local copies,copyBytes={},0
         local fileCount,totalNodes=0,0
+        resetVfxStoredTotals(manifest.summary)
+        updateVfxTotals(manifest,fileCount,totalNodes)
         if disk then
             local ok,err=pcall(function()
                 assert(type(h.makeDir)=="function","Criacao de pasta indisponivel.")
-                h.makeDir(directory)
-                h.writeFile(directory.."/vfx_manifest.json",encode(manifest))
+                assert(h.makeDir(directory)~=false,"Criacao de pasta recusada.")
+                writeFile(directory.."/vfx_manifest.json",encode(manifest))
             end)
             if not ok then
                 disk=false;directory=nil
@@ -7292,7 +7528,9 @@ function Factory.new(codec)
         end
         for index,entry in ipairs(documents)do
             if cancelled(h)then manifest.summary.cancelled=true;manifest.summary.incomplete=true;break end
+            local snapshotStart=clock(h)
             local ok,doc=pcall(entry.get)
+            timing.snapshotSeconds+=clock(h)-snapshotStart
             if not ok then
                 append(manifest,"failures",{name=entry.name,path=entry.path,stage="snapshot",error=short(doc)})
                 manifest.summary.incomplete=true
@@ -7302,8 +7540,46 @@ function Factory.new(codec)
                     append(manifest,"failures",{name=entry.name,stage="limit",error="Limite de 200000 nos por lote atingido; restante nao processado."})
                     manifest.summary.incomplete=true;break
                 end
+                local encodeStart=clock(h)
                 local encoded,text=pcall(encode,doc)
-                if not encoded or #text>LIMIT.bundleBytes then
+                timing.encodeSeconds+=clock(h)-encodeStart
+                local chunker=h.chunkWriter or KittyChunkedAnimation
+                if encoded and type(text)=="string"and #text>LIMIT.bundleBytes and disk
+                    and type(chunker)=="table"and chunker.vfxFormat=="GMS-VFX-CHUNKED"then
+                    -- Preserve a large in-memory snapshot in verified parts without
+                    -- raising the per-string JSON output limit for every effect.
+                    text=nil
+                    local chunkStart=clock(h)
+                    local filename=string.format("%05d_%s.json",index,safeName(doc.name))
+                    local indexBytes=0
+                    local attempted,result=pcall(chunker.writePayload,doc,{
+                        sourceFormat="GMS-VFX-BUNDLE",directory=directory,fileName=filename,
+                        forceChunked=true,maxBytes=128*1024*1024,jsonEncode=encode,
+                        metadata={name=doc.name,rootKey=doc.rootKey,status=doc.status,nodeCount=#doc.nodes},
+                        writeText=function(path,bytes)
+                            writeFile(path,bytes)
+                            if path:sub(-12)==".chunks.json"then indexBytes=#bytes end
+                        end,
+                        isCancelled=function()return cancelled(h)end,
+                        yield=function()pause(h)end,
+                    })
+                    timing.chunkSeconds+=clock(h)-chunkStart
+                    if attempted and type(result)=="table"and result.ok then
+                        local record={name=doc.name,path=doc.sourcePath or entry.path,category=doc.category,
+                            nodeCount=#doc.nodes,status=doc.status,stored=true,file=result.file,
+                            bytes=indexBytes,payloadBytes=result.bytes,partCount=result.partCount,
+                            storageFormat="GMS-VFX-CHUNKED"}
+                        manifest.effects[#manifest.effects+1]=record
+                        fileCount+=1+(result.partCount or 0)
+                        manifest.summary.chunkedGroups+=1
+                        countVfxStored(manifest.summary,doc)
+                    else
+                        manifest.summary.incomplete=true
+                        append(manifest,"failures",{name=entry.name,path=entry.path,stage="chunk_write",
+                            partialIndex=attempted and type(result)=="table"and result.indexFile or nil,
+                            error=short(attempted and type(result)=="table"and result.error or result)})
+                    end
+                elseif not encoded or type(text)~="string"or #text>LIMIT.bundleBytes then
                     append(manifest,"failures",{name=entry.name,stage="serialize",error=encoded and "Efeito excede 32 MiB de JSON."or short(text)})
                     manifest.summary.incomplete=true
                 else
@@ -7311,7 +7587,9 @@ function Factory.new(codec)
                     local record={name=doc.name,path=doc.sourcePath or entry.path,category=doc.category,nodeCount=#doc.nodes,
                         status=doc.status,bytes=#text,file=disk and filename or nil,stored=false}
                     if disk then
-                        local saved,err=pcall(h.writeFile,directory.."/"..filename,text)
+                        local fileStart=clock(h)
+                        local saved,err=pcall(writeFile,directory.."/"..filename,text)
+                        timing.fileSeconds+=clock(h)-fileStart
                         if saved then record.stored=true;fileCount=fileCount+1
                         else record.status="write_failed";manifest.summary.incomplete=true;append(manifest,"failures",{name=doc.name,file=filename,stage="write",error=short(err)})end
                     elseif copyBytes+#text+4096<=LIMIT.clipboardBytes then
@@ -7322,29 +7600,43 @@ function Factory.new(codec)
                     end
                     manifest.effects[#manifest.effects+1]=record
                     if doc.summary.incomplete or doc.summary.cancelled then manifest.summary.incomplete=true end
-                    if record.stored then manifest.summary.exported=manifest.summary.exported+1 end
+                    if record.stored then countVfxStored(manifest.summary,doc) end
                 end
             end
             manifest.summary.processed=index
-            progress(h,{phase="export",processed=index,total=#documents,exported=manifest.summary.exported,effects=#documents,
-                message=string.format("VFX %d/%d | %d grupos salvos",index,#documents,manifest.summary.exported)})
-            if disk and index%10==0 then
-                local saved,err=pcall(h.writeFile,directory.."/vfx_manifest.json",encode(manifest))
+            if index==1 or index==#documents or clock(h)-lastProgress>=0.1 then
+                progress(h,{phase="export",processed=index,total=#documents,exported=manifest.summary.exported,effects=#documents,
+                    message=string.format("VFX %d/%d | %d grupos salvos",index,#documents,manifest.summary.exported)})
+                lastProgress=clock(h)
+            end
+            if disk and index<#documents and (index%checkpointEvery==0 or clock(h)-lastCheckpoint>=5) then
+                updateVfxTotals(manifest,fileCount,totalNodes)
+                timing.totalSeconds=clock(h)-started
+                local checkpointStart=clock(h)
+                local saved,err=pcall(writeFile,directory.."/vfx_manifest.json",encode(manifest))
+                lastCheckpoint=clock(h)
+                timing.checkpointSeconds+=lastCheckpoint-checkpointStart
                 if not saved then manifest.summary.incomplete=true;append(manifest,"failures",{stage="manifest_write",error=short(err)})end
             end
-            pause(h)
+            if clock(h)-lastYield>=0.005 then
+                local pauseStart=clock(h)
+                pause(h)
+                lastYield=clock(h)
+                timing.yieldSeconds+=lastYield-pauseStart
+            end
         end
-        manifest.summary.unprocessed=math.max(0,#documents-(manifest.summary.processed or 0))
-        manifest.summary.fileCount=fileCount;manifest.summary.nodes=totalNodes
-        manifest.summary.binaryAssetsDownloaded=0;manifest.summary.failed=#manifest.failures
+        if cancelled(h)then manifest.summary.cancelled=true;manifest.summary.incomplete=true end
+        timing.totalSeconds=clock(h)-started
+        updateVfxTotals(manifest,fileCount,totalNodes)
         manifest.status=(manifest.summary.cancelled and "cancelled")or(manifest.summary.incomplete and "partial")or"complete"
         local manifestText=encode(manifest)
         if disk then
-            local saved,err=pcall(h.writeFile,directory.."/vfx_manifest.json",manifestText)
+            local saved,err=pcall(writeFile,directory.."/vfx_manifest.json",manifestText)
             if not saved then
-                manifest.summary.incomplete=true;manifest.status="partial"
+                manifest.summary.incomplete=true;manifest.status=manifest.summary.cancelled and "cancelled" or "partial"
                 append(manifest,"failures",{stage="manifest_write",error=short(err)})
-                manifest.summary.failed=#manifest.failures;manifestText=encode(manifest)
+                updateVfxTotals(manifest,fileCount,totalNodes)
+                manifestText=encode(manifest)
             end
         end
         local copyText=manifestText
@@ -7353,10 +7645,12 @@ function Factory.new(codec)
             local text=encode(collection)
             if #text<=LIMIT.clipboardBytes then copyText=text
             else
-                manifest.summary.incomplete=true;manifest.status="partial";manifest.summary.exported=0
+                manifest.summary.incomplete=true;manifest.status=manifest.summary.cancelled and "cancelled" or "partial"
+                resetVfxStoredTotals(manifest.summary)
                 for _,effect in ipairs(manifest.effects)do effect.stored=false;effect.status="clipboard_limit"end
                 append(manifest,"failures",{stage="clipboard",error="Manifesto e dados juntos excedem 8 MiB; apenas o relatorio pode ser copiado."})
-                manifest.summary.failed=#manifest.failures;manifestText=encode(manifest);copyText=manifestText
+                updateVfxTotals(manifest,fileCount,totalNodes)
+                manifestText=encode(manifest);copyText=manifestText
             end
         end
         return {manifest=manifest,manifestText=manifestText,directory=directory,copyText=copyText,fileCount=fileCount}
@@ -7366,6 +7660,7 @@ function Factory.new(codec)
         local found,scan=B.discover(opts,h)
         local manifest={format="GMS-VFX-MANIFEST",version=1,exporterVersion=B.version,status="in_progress",profile=profileOf(opts),
             mode=opts.mode or "all",query=opts.query or "",effects={},warnings=scan.warnings,failures=scan.failures,
+            discovery=scan.summary,
             summary={total=#found,processed=0,exported=0,scanned=scan.summary.scanned,incomplete=scan.summary.scanIncomplete,
                 excludedScripts=scan.summary.excludedScripts,cancelled=scan.summary.cancelled or false}}
         local documents={}
@@ -7437,7 +7732,10 @@ function Factory.new(codec)
                 for name,value in pairs(attributes)do
                     count=count+1
                     if count>512 then readWarning(object,"Attributes","Limite de 512 atributos atingido.");break end
-                    local converted,encoded=pcall(codec.encodeValue,value)
+                    local converted,encoded=pcall(function()
+                        if codec.validateText then codec.validateText(name,256)end
+                        return codec.encodeValue(value)
+                    end)
                     if converted then values[name]=encoded else readWarning(object,"Attributes."..tostring(name),encoded)end
                 end
                 if not equal(values,node.attributes)then
@@ -7489,6 +7787,10 @@ function Factory.new(codec)
             local converted,encoded=pcall(codec.encodeValue,value)
             if not converted then readWarning(object,property,encoded);return end
             if converted and definition and definition.kind=="Content"and type(encoded)=="string"then encoded={type="Content",uri=encoded}end
+            if codec.validateProperty then
+                local valid,problem=pcall(codec.validateProperty,node.className,property,encoded)
+                if not valid then readWarning(object,property,problem);return end
+            end
             if converted and not equal(encoded,session.lastValues[object][property])then
                 session.lastValues[object][property]=encoded
                 node.properties[property]=encoded
@@ -8179,12 +8481,12 @@ end)()
 end
 
 -- =====================================================================
--- KITTY PLACE SNAPSHOT  |  5.8.1
+-- KITTY PLACE SNAPSHOT  |  5.8.2
 -- Single native Roblox .rbxl of the client-visible DataModel. No server
 -- privilege elevation, remote-event replay or undisclosed telemetry.
 -- =====================================================================
 local KittyPlaceSnapshot = (function()
-    local S = { version = "5.8.1" }
+    local S = { version = "5.8.2" }
     local function makeDir(path)
         if type(isfolder) ~= "function" or type(makefolder) ~= "function" then
             return false
@@ -8248,7 +8550,7 @@ local KittyPlaceSnapshot = (function()
         local place = tostring(game.PlaceId)
         local runId = opts.runId or KittyIO.newRunId("snapshot",opts.environment)
         local doc = {
-            format = "KITTY-CLIENT-PLACE-SNAPSHOT", version = 1, exporterVersion="5.8.1",runId=runId,
+            format = "KITTY-CLIENT-PLACE-SNAPSHOT", version = 1, exporterVersion="5.8.2",runId=runId,
             createdUtc = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             universeId = tostring(game.GameId), placeId = place,
             sourceScope = "client_visible_replicated_state_only",
@@ -9053,7 +9355,7 @@ local KittyModelBulk = (function()
         local dest = o.outputPath or ("Kitty/models_" .. stamp)
         local runId=o.runId or KittyIO.newRunId("models",o.environment)
         local doc = {
-            format = "KITTY-3D-MANIFEST", version = 1, exporterVersion="5.8.1",runId=runId,
+            format = "KITTY-3D-MANIFEST", version = 1, exporterVersion="5.8.2",runId=runId,
             structureVerified=false,geometryVerified=false,
             createdUtc = os.date("!%Y-%m-%dT%H:%M:%SZ"),
             universeId = tostring(game.GameId), placeId = tostring(game.PlaceId),
@@ -9144,7 +9446,7 @@ local KittyModelBulk = (function()
         assert(directory(folder),"Automatic model folder unavailable")
         local rootOnly=nameOf(object):lower()=="resources" or o.rootOnly==true
         local plan=rootOnly and integrity.planResourceRoots(object) or nil
-        local doc={format="KITTY-3D-MANIFEST",version=1,exporterVersion="5.8.1",source="automatic_single_object",
+        local doc={format="KITTY-3D-MANIFEST",version=1,exporterVersion="5.8.2",source="automatic_single_object",
             sourcePath=o.sourcePath,derivation=o.derivation,models={},summary={discovered=1,processed=1},
             structureVerified=false,geometryVerified=false}
         local state,location,native=saveOne(object,safe(nameOf(object))..".rbxm",folder,owner~=nil or o.localAvatar==true,
@@ -10359,7 +10661,7 @@ end)()
 local KittyAutoController = (function()
 -- Continuous collection coordinator. All engine, IO and scheduling effects are injected.
 -- Observed changes remain dirty until their exact revision has an explicit outcome.
-local Factory={version="5.8.1"}
+local Factory={version="5.8.2"}
 local function disconnect(list)
     for _,connection in ipairs(list or {}) do
         pcall(function()
@@ -10807,7 +11109,7 @@ end)()
 local KittyAutoRuntime = (function()
 -- Roblox/Potassium adapters for the pure automatic coordinator.
 -- This factory does not start a loop or execute modules from the inspected game.
-local Factory={version="5.8.1"}
+local Factory={version="5.8.2"}
 local VISUAL={ParticleEmitter=true,Beam=true,Trail=true,PointLight=true,SpotLight=true,SurfaceLight=true,
     Fire=true,Smoke=true,Sparkles=true,Highlight=true,Atmosphere=true,Sky=true,ColorCorrectionEffect=true,
     BloomEffect=true,BlurEffect=true,DepthOfFieldEffect=true,SunRaysEffect=true}
@@ -10867,7 +11169,7 @@ function Factory.new(options,d)
     local snapshots,captures,clones,pending,outputs={},{},{},{},{}
     local liveVisuals,animators=setmetatable({}, {__mode="k"}),setmetatable({}, {__mode="k"})
     local counter,cachedBytes,cloneCount,ioOwned=0,0,0,false
-    local runtimeReport={format="KITTY-AUTO-RUNTIME",version=1,exporterVersion="5.8.1",session=session,
+    local runtimeReport={format="KITTY-AUTO-RUNTIME",version=1,exporterVersion="5.8.2",session=session,
         folder=folder,scope=scopeKey,source="observed_client_state",sourceCodeExecuted=false,
         capabilities={},limitations={"Native files and sidecars do not prove complete geometry or transferable asset permissions.",
             "Transient caches and scan/watch budgets are bounded; missing source after restore is an explicit failed item.",
@@ -11257,7 +11559,7 @@ function Factory.new(options,d)
                 return failed(stage or "load",{error=short(problem,1000)},stage=="cancelled")
             end
             local ok,encoded=pcall(d.animationCodec.encode,clip,{id=payload.assetId or lease.id,name=payload.name,
-                source=payload.source,actor=payload.actor,origin="automatic_fresh_fetch",exporterVersion="5.8.1",
+                source=payload.source,actor=payload.actor,origin="automatic_fresh_fetch",exporterVersion="5.8.2",
                 note="Observed reference/actor is provenance, not inferred attack logic."},{recoverRigMetadata=true})
             if not borrowed then pcall(function()clip:Destroy()end) end
             if not ok then return failed("animation_encode",{error=short(encoded,1000)},true) end
@@ -11349,7 +11651,7 @@ function Factory.new(options,d)
             local adapter=d.assetResolver.new(fileDeps(),{payload})
             return classifyFile(adapter.resolve(payload,target,{enabled=o.downloadDependencies~=false,isCancelled=isCancelled,maxBytes=32*1024*1024}))
         elseif lease.kind=="inventory" or lease.kind=="evidence" then
-            local path=writeJSON(target.."/observations.json",{format="KITTY-AUTO-OBSERVATIONS",version=1,exporterVersion="5.8.1",
+            local path=writeJSON(target.."/observations.json",{format="KITTY-AUTO-OBSERVATIONS",version=1,exporterVersion="5.8.2",
                 session=session,data=payload,attackNameInferred=false})
             return success({status="saved",file=path,kind=lease.kind})
         end
@@ -11965,7 +12267,7 @@ do
         fitExportDialog()
         if Workspace.CurrentCamera then AddConn(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fitExportDialog)) end
         AddConn(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(fitExportDialog))
-        label(dialog, "KITTY EXPORT | V5.8.1", {
+        label(dialog, "KITTY EXPORT | V5.8.2", {
             Size = UDim2.fromOffset(220,26), Position = UDim2.fromOffset(16, 10), TextSize = 15,
         })
         button(dialog, "X", { Size = UDim2.fromOffset(28, 24), Position = UDim2.new(1, -40, 0, 10), TextColor3 = TH.red }, function()
@@ -13149,6 +13451,8 @@ do
             result.batchResult={status=categoryStatus,mode=wantsFiles and "metadata_and_optional_files" or "metadata",
                 metadataStatus=metadataPartial and "partial" or "complete",metadataManifest=confirmedPath,
                 nodes=s.nodes or 0,uniqueMedia=s.uniqueMedia or 0,filesSaved=downloaded,
+                scanSeconds=s.scanSeconds,metadataPreparationSeconds=s.metadataPreparationSeconds,
+                metadataReportSeconds=result.metadataReportSeconds,
                 downloads=downloads and {status=downloads.status,summary=downloads.summary,report=downloads.report} or {status="not_requested"}}
             job.sfxResult=result.batchResult
             if job.batch then KittyExportBatch.set(job.batch,"sfx",result.batchResult) end
@@ -13170,6 +13474,13 @@ do
             else lines[#lines+1]=result.textUnavailableReason or "Manifesto de metadados indisponivel." end
             if downloads then
                 lines[#lines+1]="Arquivos opcionais: "..downloads.status.." | "..tostring(result.downloadManifestPath or downloads.report.error or "relatorio nao confirmado")
+            end
+            lines[#lines+1]=string.format("SFX | leitura %s | preparo %.2fs | manifesto %.2fs",
+                type(s.scanSeconds)=="number" and string.format("%.2fs",s.scanSeconds) or "sem medida",
+                s.metadataPreparationSeconds or 0,result.metadataReportSeconds or 0)
+            if downloads and downloads.summary and downloads.report then
+                lines[#lines+1]=string.format("SFX | tentativas de arquivo %.2fs | relatorios %.2fs (%d gravacoes tentadas)",
+                    downloads.summary.adapterSeconds or 0,downloads.report.totalSeconds or 0,downloads.summary.reportAttempts or 0)
             end
             if partial then lines[#lines+1]="Resultado parcial: veja os estados independentes de metadados e arquivos. Os metadados preservados continuam utilizaveis." end
             for i=1,math.min(3,#(result.document.failures or {})) do
@@ -13633,9 +13944,52 @@ do
                     }
                     local entries, memoryBytes = {}, 0
                     local total, processed = #queue, 0
+                    -- KITTY_TEST_BEGIN animation_queue_metrics
+                    -- Queue only. Mutually exclusive elapsed times end before final reporting.
+                    local function reportTimer(clock,writer)
+                        local start=clock()
+                        local last=start
+                        local seconds={clipWait=0,encoding=0,modelLinks=0,serialization=0,
+                            clipFileIO=0,checkpoints=0,pacing=0,other=0}
+                        local function mark(phase)
+                            local now=clock()
+                            seconds[phase]+=now-last
+                            last=now
+                        end
+                        local function fileWrite(path,bytes)
+                            mark("serialization")
+                            local ok,result=pcall(writer,path,bytes)
+                            mark("clipFileIO")
+                            if not ok then error(result,0) end
+                            return result
+                        end
+                        local function finish()
+                            mark("other")
+                            return {scope="animation_queue_before_final_report",seconds=seconds,totalSeconds=last-start}
+                        end
+                        return mark,fileWrite,finish
+                    end
+                    local mark,writeClip,finishTiming=reportTimer(os.clock,writeText)
+                    local finalJSON
                     local journal=KittyAnimationJournal.new(manifest,queue,{directory=destination,writeText=writeText,
-                        jsonEncode=function(value)return HttpService:JSONEncode(value)end})
+                        jsonEncode=function(value)
+                            local bytes=HttpService:JSONEncode(value)
+                            if value.status~="in_progress" then finalJSON=bytes end
+                            return bytes
+                        end})
+                    -- A checkpoint is a full recovery copy plus the main manifest. Keep
+                    -- the individual verified writes independent of the report cadence.
+                    local interval=math.max(8,math.ceil(total/64))
+                    local maxSeconds=5
+                    if destination then
+                        manifest.summary.checkpointInterval=interval
+                        manifest.summary.checkpointSeconds=maxSeconds
+                        manifest.summary.recoveryNote="O intervalo é verificado entre itens. Uma interrupção abrupta pode deixar arquivos recentes fora do último relatório confirmado."
+                    end
                     local initialOK,initialError=journal:checkpoint(0,"in_progress")
+                    local lastCursor,lastTime,hasSavedClip=0,os.clock(),false
+                    mark("checkpoints")
+                    -- KITTY_TEST_END animation_queue_metrics
                     if not initialOK then job.stopped=true;job.reason="Falha no manifesto inicial: "..tostring(initialError) end
                     local function updateLiveReport(current)
                         if not (E.alive and dialog.Parent) then return end
@@ -13672,7 +14026,9 @@ do
                         if job.cancelled or job.stopped or not E.alive then break end
                         setStatus(string.format("%d/%d | %s [%s] | %d arquivos, %d falhas", index, total, item.name, item.id, #manifest.exported, #manifest.failures))
                         updateLiveReport(item)
+                        mark("other")
                         local clip, stage, fetchError, borrowed = fetchClip(item.id, job)
+                        mark("clipWait")
                         activeClip = borrowed and nil or clip
                         if stage == "cancelled" then break end
                         if not clip then
@@ -13685,6 +14041,7 @@ do
                                 origin="fresh_fetch", fetchApi="AnimationClipProvider.GetAnimationClipAsync",
                                 note = "Asset clip only; gameplay movement, camera and scripted effects are not baked.",
                             }, {recoverRigMetadata=true})
+                            mark("encoding")
                             local rigHint=encoded and KittyRigBridge.rigHint(clip) or nil
                             if encoded and (payload.stats or {}).poses + (payload.stats or {}).curveKeys > 0 then
                                 local linkedOK, linked=pcall(KittyRigBridge.linkFor,item.id,job,
@@ -13701,6 +14058,7 @@ do
                                     payload.warnings[#payload.warnings+1]="Falha ao associar modelo 3D: "..tostring(linked)
                                 end
                             end
+                            mark("modelLinks")
                             if not borrowed then pcall(function() clip:Destroy() end) end
                             activeClip = nil
                             if not encoded then failure(item, "encode", payload)
@@ -13710,9 +14068,10 @@ do
                             else
                                 if job.cancelled or not E.alive then break end
                                 local filename=string.format("%05d_%s_%s.json",index,safeName(item.name),item.id)
+                                mark("other")
                                 local serialized=KittyChunkedAnimation.writePayload(payload,{directory=destination,fileName=filename,
                                     jsonEncode=function(value)return HttpService:JSONEncode(value)end,
-                                    writeText=destination and writeText or nil,
+                                    writeText=destination and writeClip or nil,
                                     maxMemoryBytes=not destination and math.max(1,MAX_BUNDLE_BYTES-memoryBytes) or nil,
                                     isCancelled=function()return job.cancelled or not E.alive end,
                                     yield=function()task.wait()end,sha256=KittyIO.sha256,
@@ -13720,6 +14079,7 @@ do
                                     onProgress=function(info)
                                         if E.alive then setStatus(string.format("%s: %d partes, %d bytes verificados",item.name,info.parts,info.bytes)) end
                                     end})
+                                mark("serialization")
                                 if serialized.ok then
                                     if not destination then memoryBytes+=serialized.bytes;entries[#entries+1]=payload end
                                     local stats=payload.stats or {}
@@ -13747,14 +14107,26 @@ do
                         processed = index
                         progressFill.Size = UDim2.fromScale(processed / total, 1)
                         updateLiveReport()
-                        local checkpointOK,checkpointError=journal:checkpoint(processed,"in_progress")
-                        if not checkpointOK then
-                            job.reason="Falha ao atualizar manifesto: "..tostring(checkpointError)
-                            job.stopped=true
+                        mark("other")
+                        -- KITTY_TEST_BEGIN animation_periodic_checkpoint
+                        if destination and processed<total and not job.stopped and not job.cancelled
+                            and ((not hasSavedClip and #manifest.exported>0) or processed-lastCursor>=interval
+                                or os.clock()-lastTime>=maxSeconds) then
+                            local checkpointOK,checkpointError=journal:checkpoint(processed,"in_progress")
+                            mark("checkpoints")
+                            if checkpointOK then
+                                lastCursor,lastTime,hasSavedClip=processed,os.clock(),#manifest.exported>0
+                            else
+                                job.reason="Falha ao atualizar manifesto: "..tostring(checkpointError)
+                                job.stopped=true
+                            end
                         end
+                        -- KITTY_TEST_END animation_periodic_checkpoint
                         if job.stopped then break end
                         task.wait(0.15)
+                        mark("pacing")
                     end
+                    manifest.summary.timing=finishTiming()
                     manifest.unprocessed = {}
                     for i=processed+1,total do manifest.unprocessed[#manifest.unprocessed+1]=KittyAnimationJournal.row(queue[i]) end
                     manifest.summary.processed = processed
@@ -13767,7 +14139,7 @@ do
                     manifest.summary.scanIncomplete=scanIncomplete
                     manifest.summary.reason = job.reason
                     manifest.status = (job.cancelled or job.stopped or scanIncomplete or #manifest.failures > 0 or #manifest.unprocessed > 0 or (manifest.summary.partialClips or 0) > 0) and "partial" or "complete"
-                    local resultText = HttpService:JSONEncode(manifest)
+                    local resultText
                     local diskError
                     if destination then
                         local wrote,err=journal:checkpoint(processed,manifest.status)
@@ -13775,8 +14147,14 @@ do
                             diskError=tostring(err);manifest.status="partial";manifest.summary.stopped=true
                             manifest.summary.reason="Final checkpoint failed: "..diskError
                             manifest.recoveryFile=journal.lastVerifiedFile
+                            manifest.checkpoint=journal.lastVerifiedCheckpoint
+                            -- The in-memory lists remain truthful. For a disk restart use
+                            -- the separately verified cursor, including backup-only writes.
+                            manifest.summary.recoveryProcessed=journal.lastVerifiedProcessed
+                            manifest.summary.recoveryRemaining=total-journal.lastVerifiedProcessed
                         else lastManifestPath=destination.."/manifest.json" end
-                        resultText=HttpService:JSONEncode(manifest)
+                        -- Reuse exactly the text saved on success. Failures add recovery metadata.
+                        resultText=(wrote and finalJSON) or HttpService:JSONEncode(manifest)
                     else
                         resultText = HttpService:JSONEncode({
                             format = "GMS-ANIMATION-BUNDLE", version = 1, exporterVersion = E.version,

@@ -1,4 +1,4 @@
--- Kitty Moveset Studio v5.9.0 | Descoberta por jogo, geração de clipes com poses e exportação em lote.
+-- Kitty Moveset Studio v5.9.1 | Descoberta por jogo, geração de clipes com poses e exportação em lote.
 -- Abra uma vez. O painel usa PlayerGui e o monitor acompanha o respawn.
 -- Relatórios de referências guardam IDs e nomes; poses locais usam o formato GMS-ANIMATION.
 -- KITTY_TEST_BEGIN media_access
@@ -1043,7 +1043,7 @@ do
     for _, existing in ipairs(guiParent:GetChildren()) do
         if existing.Name == "Kitty_MovesetStudio" and existing:IsA("ScreenGui") and existing:GetAttribute("KittyInternal") == true then
             local revision = existing:GetAttribute("KittyRevision")
-            if revision == "5.9.0" and existing:GetAttribute("KittyAutoCapable")==true and KittyMediaAccess.getApiKey()==nil then
+            if revision == "5.9.1" and existing:GetAttribute("KittyAutoCapable")==true and KittyMediaAccess.getApiKey()==nil then
                 local panel = existing:FindFirstChild("Editor")
                 if not reopened and panel and panel:IsA("GuiObject") then
                     existing.Enabled = true
@@ -1072,7 +1072,7 @@ end
 -- Export state: identifiers are strings; no asset access is bypassed.
 local AnimationExport = (function()
     local E = {
-        version = "5.9.0", alive = true, busy = false,
+        version = "5.9.1", alive = true, busy = false,
         tracks = setmetatable({}, { __mode = "k" }),
         observed = {}, lastPlayed = nil, job = nil, statusSink = nil,
     }
@@ -5646,7 +5646,7 @@ if LocalPlayer.Character then attachCharacter(LocalPlayer.Character)end
 AnimationExport.visual={main={},export={},modules={},adapters={}}
 -- KITTY_UI_BEGIN KittyLateralLayout
 AnimationExport.visual.modules.lateral=(function()
--- KittyHub lateral presentation adapter, integrated with 5.9.0.
+-- KittyHub lateral presentation adapter, integrated with 5.9.1.
 -- Loading this module does not create UI. It never creates or replaces a data callback.
 -- Host references are explicit. Unknown interactive controls prevent attachment.
 
@@ -5787,6 +5787,9 @@ local function newContext(checked)
         if self.closed then return true, {} end
         self.closed = true
         mounted[self.root] = nil
+        if self.ordering then self.ordering:Destroy() end
+        if self.move then self.move:Destroy() end
+        if self.handle then self.handle:Destroy() end
         for _, connection in ipairs(self.connections) do pcall(function() connection:Disconnect() end) end
         local failures = {}
         if restore then
@@ -5980,6 +5983,17 @@ function Lateral.attachMain(refs, options)
         local optionsTitle = text(ctx,api.pageFrames.more,"Ações e configuração",theme.text,15)
         local importTitle = text(ctx,api.pageFrames.more,"Importar configuração",theme.sub,12)
         local firstLayout = true
+        local order={"moves","palette","properties","export","more"}
+        local function positionTabs()
+            local railW=rail.Size.X.Offset
+            local h=root.Size.Y.Offset
+            for i,key in ipairs(order) do
+                local y=i==#order and math.max(250,h-168) or 10+(i-1)*60
+                local left=o.drag and 14 or 5
+                ctx:place(api.navigation[key],rail,left,y,railW-left-4,54)
+            end
+            if ctx.ordering then ctx.ordering:Reapply() end
+        end
 
         function api:SelectPage(key)
             if ctx.closed or not self.pageFrames[key] then return false end
@@ -5998,7 +6012,7 @@ function Lateral.attachMain(refs, options)
             local top = math.min(tonumber(o.topInset) or 58,math.max(0,viewport.Y-320))
             local h = math.max(260,viewport.Y-top-12)
             local x, y = math.max(0,math.min(12,viewport.X-w)), top
-            if not firstLayout then
+            if not firstLayout and not ctx.move then
                 -- Preserve host drag. Only clamp the current position to the resized screen.
                 x = root.Position.X.Scale * viewport.X + root.Position.X.Offset
                 y = root.Position.Y.Scale * viewport.Y + root.Position.Y.Offset
@@ -6015,17 +6029,13 @@ function Lateral.attachMain(refs, options)
             ctx:set(refs.title,{TextSize=11})
             ctx:place(refs.enableButton,bar,textX,65,132,24)
             ctx:place(refs.closeButton,bar,w-36,10,28,24)
-            local railW = w<400 and 80 or 98
+            local railW = (w<400 and 80 or 98)+(o.drag and 6 or 0)
             local contentW=w-railW-22
             for _,nav in pairs(api.navigation) do ctx:set(nav,{TextSize=w<400 and 9 or 11}) end
             ctx:place(rail,root,0,100,railW,h-100)
             rail.CanvasSize=UDim2.fromOffset(0,math.max(326,h-100))
             ctx:place(body,root,railW+10,104,contentW,h-116)
-            ctx:place(api.navigation.moves,rail,5,10,railW-10,54)
-            ctx:place(api.navigation.palette,rail,5,70,railW-10,54)
-            ctx:place(api.navigation.properties,rail,5,130,railW-10,54)
-            ctx:place(refs.exportButton,rail,5,190,railW-10,54)
-            ctx:place(api.navigation.more,rail,5,math.max(250,h-168),railW-10,54)
+            positionTabs()
             for _, frame in pairs(api.pageFrames) do
                 frame.Position=UDim2.fromOffset(0,0);frame.Size=UDim2.new(1,0,1,0)
             end
@@ -6084,6 +6094,7 @@ function Lateral.attachMain(refs, options)
             ctx:place(refs.importBox,more,0,rowY+34,c,34)
             ctx:place(refs.importButton,more,0,rowY+76,c,34)
             more.CanvasSize=UDim2.fromOffset(0,rowY+126)
+            if ctx.move then ctx.move:Reapply() end
         end
         function api:SetPropertyRows(n)
             if ctx.closed or self.propertyRows==n then return end
@@ -6092,6 +6103,11 @@ function Lateral.attachMain(refs, options)
         end
         api:Relayout()
         api:SelectPage("moves")
+        if o.bind then ctx.move,ctx.handle=o.bind(root,44,60,32) end
+        if o.drag and o.drag.Reorder then
+            if firstLayout then positionTabs() end
+            ctx.ordering=o.drag:Reorder(rail,order,api.navigation,positionTabs)
+        end
         ctx:finish(api)
         return api
     end)
@@ -6215,8 +6231,11 @@ function Lateral.attachExport(refs, options)
             retryHost.Position=UDim2.fromOffset(0,44);retryHost.Size=UDim2.new(1,0,1,-44)
             retryHost.CanvasSize=UDim2.fromOffset(748,700)
             ctx:place(refs.retryPanel,retryHost,0,0,740,690)
+            if ctx.move then ctx.move:Reapply() end
         end
         api:Relayout()
+        if o.bind then ctx.move,ctx.handle=o.bind(dialog,43,43,32) end
+        api.move=ctx.move
         ctx:finish(api)
         return api
     end)
@@ -6429,7 +6448,7 @@ function VisualShell.attachExplorer(refs, options)
     local width = math.clamp(tonumber(o.width) or 336, 300, 480)
     local top = math.max(0, tonumber(o.topInset) or 58)
     local bottom = math.max(0, tonumber(o.bottomInset) or 0)
-    local baseZ = panel.ZIndex
+    local baseZ = 390
     local rowHeight = 22
     local logoImage = type(o.logoImage) == "string" and o.logoImage ~= "" and o.logoImage or nil
 
@@ -6498,6 +6517,9 @@ function VisualShell.attachExplorer(refs, options)
         closed = true
         mountedDocks[panel] = nil
         disconnect(connections)
+        if api.move then api.move:Destroy() end
+        if api.handle then api.handle:Destroy() end
+        if api.view then api.view:Destroy() end
         -- Restore the host-owned Properties box before removing its scroll view.
         if restore then
             for object, values in pairs(originals) do
@@ -6517,17 +6539,24 @@ function VisualShell.attachExplorer(refs, options)
         if viewport.X <= 0 or viewport.Y <= 0 then return end
         -- Keep the collapse button below the top bar on short screens as well.
         local actualTop = math.min(top, math.max(0, viewport.Y - 172))
-        local actualBottom = math.min(bottom, math.max(0, viewport.Y - actualTop - 320))
+        local minHeight=api.view and 416 or 320
+        local actualBottom = math.min(bottom, math.max(0, viewport.Y - actualTop - minHeight))
         local usableWidth = math.max(1, viewport.X - 8)
         local usableHeight = math.max(1, viewport.Y - actualTop - actualBottom)
-        local scale = math.min(1, usableWidth / 300, usableHeight / 320)
+        local scale = math.min(1, usableWidth / 300, usableHeight / minHeight)
         local w = math.min(width, math.floor(usableWidth / scale + 0.001))
         local h = math.floor(usableHeight / scale + 0.001)
+        if api.view then h=math.min(840,h) end
         set(refs.scale, { Scale = scale })
         set(panel, {
             AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, actualTop),
             Size = UDim2.fromOffset(w, h), ClipsDescendants = true,
         })
+        if api.view then
+            api.view:Layout(w,h)
+            if api.move then api.move:Reapply() end
+            return
+        end
         set(refs.title, { Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -44, 0, 26) })
         set(refs.collapseButton, { Position = UDim2.new(1, -32, 0, 1), Size = UDim2.fromOffset(28, 24) })
         local toolbarWidth = (w - 24) / 3
@@ -6609,6 +6638,21 @@ function VisualShell.attachExplorer(refs, options)
         set(refs.tree, { BackgroundColor3 = colors.background, ScrollBarThickness = 4,
             ScrollBarImageColor3 = colors.border })
         set(refs.details, { TextSize = 11, AutomaticSize = Enum.AutomaticSize.Y, Parent = detailsView })
+        if o.explorer and o.grid then
+            for _,obj in ipairs({refs.title,refs.collapseButton,refs.workspaceButton,refs.gameButton,
+                refs.refreshButton,refs.searchBox,refs.searchButton,refs.clearButton,refs.helpLabel,
+                refs.tree,refs.status,refs.details,refs.copyPathButton}) do
+                set(obj,{Position=obj.Position,Size=obj.Size})
+            end
+            set(refs.status,{TextXAlignment=Enum.TextXAlignment.Right})
+            api.view=o.explorer.mount(refs,o,api,{
+                set=set,propertiesTitle=propertiesTitle,detailsView=detailsView,
+                own=function(obj) table.insert(owned,obj);return obj end,
+                connect=function(signal,fn)
+                    if signal then table.insert(connections,signal:Connect(fn)) end
+                end,
+            })
+        end
         connections[#connections + 1] = refs.details:GetPropertyChangedSignal("Text"):Connect(function()
             if not closed then detailsView.CanvasPosition = Vector2.new(0, 0) end
         end)
@@ -6628,6 +6672,7 @@ function VisualShell.attachExplorer(refs, options)
         end)
         mountedDocks[panel] = api
         api:Relayout()
+        if o.bind then api.move,api.handle=o.bind(panel,42,40,0) end
     end)
     if not ok then
         dispose(true)
@@ -6639,6 +6684,917 @@ end
 return VisualShell
 end)()
 -- KITTY_UI_END KittyVisualShell
+-- KITTY_UI_BEGIN KittyPanelDrag
+AnimationExport.visual.modules.drag=(function()
+-- Move independent direct children of a ScreenGui. Each handle is a dedicated
+-- title surface, outside of buttons, fields, scroll areas and timeline input.
+local PanelDrag = {}
+
+local function connect(list, signal, callback)
+    if signal then table.insert(list, signal:Connect(callback)) end
+end
+
+local function clear(list)
+    for _, connection in ipairs(list) do connection:Disconnect() end
+    table.clear(list)
+end
+
+local function position(panel, viewport, size, value)
+    local anchor = panel.AnchorPoint
+    return value.X.Scale*viewport.X + value.X.Offset - size.X*anchor.X,
+        value.Y.Scale*viewport.Y + value.Y.Offset - size.Y*anchor.Y
+end
+
+function PanelDrag.new(screen, input)
+    local manager = {}
+    local shared, bindings, order, rails = {}, {}, {}, {}
+    local owner, tap
+    local closed = false
+    local mouse, touch = Enum.UserInputType.MouseButton1, Enum.UserInputType.Touch
+
+    local function cancel(binding)
+        if owner and (not binding or owner.target == binding) then
+            local previous = owner
+            owner = nil
+            if previous.finish then previous.finish() end
+        end
+        if not binding or (tap and tap.target == binding) then tap = nil end
+    end
+
+    -- Keep sibling indexes bounded across arbitrarily many focus changes.
+    local function stack()
+        for index, binding in ipairs(order) do
+            binding.panel.ZIndex = math.min(380, 299+index)
+        end
+    end
+
+    function manager:Bind(panel, handle, options)
+        assert(not closed and panel.Parent == screen, "Expected a panel under the bound screen")
+        assert(handle:IsDescendantOf(panel), "The drag handle must belong to its panel")
+        local prior = bindings[panel]
+        if prior and prior.handle == handle then return prior end
+        if prior then prior:Destroy() end
+        local opts, events = options or {}, {}
+        local binding = {panel=panel, handle=handle}
+        local base, oldZ, wasActive = panel.Position, panel.ZIndex, handle.Active
+        local top = math.max(0, tonumber(opts.topInset) or 36)
+        local right = math.max(0, tonumber(opts.rightInset) or 0)
+        local applied, manualX, manualY
+        local gone = false
+
+        -- AbsoluteSize includes UIScale. Position is relative to the screen
+        -- anchor, so pointer deltas and bounds are both in physical pixels.
+        local function place(x, y, save)
+            if gone or panel.Parent ~= screen then return end
+            local area, size = screen.AbsoluteSize, panel.AbsoluteSize
+            if area.X <= 0 or area.Y <= 0 or size.X <= 0 or size.Y <= 0 then return end
+            local homeX, homeY = position(panel, area, size, base)
+            local maxY = math.max(0, area.Y-size.Y)
+            x = math.clamp(x or homeX, 0, math.max(0, area.X-size.X-right))
+            y = math.clamp(y or homeY, math.min(top,maxY), maxY)
+            if save then manualX, manualY = x, y end
+            local anchor = panel.AnchorPoint
+            panel.Position = (x == homeX and y == homeY) and base or
+                UDim2.fromScale((x+size.X*anchor.X)/area.X, (y+size.Y*anchor.Y)/area.Y)
+            applied = panel.Position
+        end
+
+        function binding:Reapply()
+            if gone then return end
+            -- Relayout writes a fresh home before calling this method. Calling
+            -- it twice without another layout must not turn a drag into home.
+            if applied ~= panel.Position then base = panel.Position end
+            place(manualX, manualY, false)
+        end
+
+        function binding:Reset()
+            cancel(self)
+            manualX, manualY = nil, nil
+            place(nil, nil, false)
+        end
+
+        function binding:Focus()
+            if gone or not panel.Visible or panel.Parent ~= screen then return end
+            if opts.raise ~= false and order[#order] ~= self then
+                local index = table.find(order, self)
+                if index then table.remove(order,index) end
+                table.insert(order,self)
+                stack()
+            end
+            if opts.onFocus then opts.onFocus(panel) end
+        end
+
+        function binding:Destroy()
+            if gone then return end
+            gone = true
+            cancel(self)
+            clear(events)
+            bindings[panel] = nil
+            local index = table.find(order,self)
+            if index then table.remove(order,index) end
+            if handle.Parent then handle.Active = wasActive end
+            if panel.Parent == screen then
+                panel.Position = base
+                panel.ZIndex = oldZ
+            end
+        end
+
+        bindings[panel] = binding
+        handle.Active = true
+        if opts.raise ~= false then
+            table.insert(order,binding)
+            stack()
+        end
+        binding:Reapply()
+        connect(events, panel:GetPropertyChangedSignal("Visible"), function()
+            cancel(binding)
+            if panel.Visible then
+                place(manualX, manualY, false)
+                binding:Focus()
+            end
+        end)
+        connect(events, panel.Destroying, function() binding:Destroy() end)
+        connect(events, handle.Destroying, function() binding:Destroy() end)
+        connect(events, handle.InputBegan, function(event)
+            local kind = event.UserInputType
+            if owner or gone or not panel.Visible or not handle.Visible or panel.Parent ~= screen then return end
+            if kind ~= mouse and kind ~= touch then return end
+            if not handle:IsDescendantOf(panel) then return end
+            local x,y = position(panel, screen.AbsoluteSize, panel.AbsoluteSize, panel.Position)
+            owner = {target=binding, pointer=event, kind=kind, point=event.Position,
+                started=os.clock(), moved=false, move=function(dx,dy) place(x+dx,y+dy,true) end}
+            binding:Focus()
+        end)
+        return binding
+    end
+
+    -- Handles live in the rail's left 14 pixels, outside the original buttons.
+    -- Only the order array changes. The host retains every button and action.
+    function manager:Reorder(rail, keys, controls, relayout)
+        assert(not closed and rail:IsDescendantOf(screen), "Expected a rail inside this screen")
+        assert(type(relayout) == "function" and #keys > 1, "Expected a list and a layout callback")
+        local known, events, grips = {}, {}, {}
+        for _,key in ipairs(keys) do
+            local control = controls[key]
+            assert(control and control.Parent == rail and not known[control], "Invalid navigation item")
+            known[control] = true
+        end
+        local existing = rails[rail]
+        if existing then existing:Destroy() end
+        local binding, gone = {grips=grips}, false
+        rails[rail] = binding
+        local panel = rail.Parent
+        local function align(key)
+            local button = controls[key]
+            if gone or button.Parent ~= rail then return end
+            local y = button.Position.Y
+            grips[key].Position = UDim2.new(0,0,y.Scale,y.Offset+4)
+            grips[key].Visible = button.Visible
+        end
+        function binding:Reapply()
+            for _,key in ipairs(keys) do align(key) end
+        end
+        function binding:Destroy()
+            if gone then return end
+            cancel(self)
+            gone = true
+            clear(events)
+            rails[rail] = nil
+            for _,grip in pairs(grips) do grip:Destroy() end
+            table.clear(grips)
+        end
+
+        local function press(key,event)
+            local kind = event.UserInputType
+            if owner or gone or not rail.Visible or not grips[key].Visible then return end
+            if kind ~= mouse and kind ~= touch then return end
+            if panel:IsA("GuiObject") and not panel.Visible then return end
+            local button = controls[key]
+            local size = button.Size.Y.Offset
+            local scale = size > 0 and button.AbsoluteSize.Y/size or 1
+            if scale <= 0 then return end
+            local function center(control)
+                local y = control.Position.Y
+                return y.Scale*rail.AbsoluteSize.Y/scale + y.Offset + control.AbsoluteSize.Y/(2*scale)
+            end
+            local grip, start = grips[key], center(button)
+            local scroll, enabled = rail.CanvasPosition.Y, rail.ScrollingEnabled
+            tap = nil
+            local function move(_,dy)
+                local viewport = rail.AbsoluteSize.Y/scale
+                local pointer = start + (dy-scroll)/scale
+                local height = rail.CanvasSize.Y.Offset + rail.CanvasSize.Y.Scale*viewport
+                local limit = math.max(0,height-viewport)*scale
+                -- Bring off-screen destinations into reach on short displays.
+                local step = pointer < 14 and pointer-14 or math.max(0,pointer-viewport+14)
+                if step ~= 0 and limit > 0 then
+                    local nextY = math.clamp(rail.CanvasPosition.Y + step*scale,0,limit)
+                    rail.CanvasPosition = Vector2.new(rail.CanvasPosition.X,nextY)
+                end
+                local target = start + (dy+rail.CanvasPosition.Y-scroll)/scale
+                local old, nearest, distance = table.find(keys,key), nil, math.huge
+                for i,candidate in ipairs(keys) do
+                    local delta = math.abs(center(controls[candidate])-target)
+                    if delta < distance then nearest,distance = i,delta end
+                end
+                if not old or nearest == old then return end
+                table.remove(keys,old)
+                table.insert(keys,nearest,key)
+                local ok,problem = pcall(relayout,keys)
+                if not ok then
+                    table.remove(keys,nearest)
+                    table.insert(keys,old,key)
+                    cancel(binding)
+                    pcall(relayout,keys)
+                    warn("[Kitty] Falha ao reposicionar abas. "..tostring(problem))
+                end
+                binding:Reapply()
+            end
+            owner = {target=binding,pointer=event,kind=kind,point=event.Position,moved=false,move=move,
+                finish=function()
+                    grip.BackgroundTransparency = 1
+                    rail.ScrollingEnabled = enabled
+                end}
+            rail.ScrollingEnabled = false
+            grip.BackgroundTransparency = .72
+        end
+        for _,key in ipairs(keys) do
+            local grip = Instance.new("Frame")
+            grip.Name = "KittyGrip_"..key
+            grip.Size = UDim2.fromOffset(14,26)
+            grip.BackgroundColor3 = Color3.fromRGB(193,167,229)
+            grip.BackgroundTransparency = 1
+            grip.BorderSizePixel = 0
+            grip.ZIndex = 15
+            grip.Active = true
+            grips[key] = grip
+            for i=1,3 do
+                local dot = Instance.new("Frame")
+                dot.Name = "Dot"
+                dot.Position = UDim2.fromOffset(6,6+(i-1)*6)
+                dot.Size = UDim2.fromOffset(2,2)
+                dot.BackgroundColor3 = Color3.fromRGB(172,156,193)
+                dot.BorderSizePixel = 0
+                dot.Active = false
+                dot.ZIndex = 16
+                dot.Parent = grip
+            end
+            align(key)
+            grip.Parent = rail
+            connect(events,grip.InputBegan,function(event) press(key,event) end)
+            connect(events,controls[key]:GetPropertyChangedSignal("Position"),function() align(key) end)
+            connect(events,controls[key]:GetPropertyChangedSignal("Visible"),function() align(key) end)
+        end
+        if panel:IsA("GuiObject") then
+            connect(events,panel:GetPropertyChangedSignal("Visible"),function() cancel(binding) end)
+        end
+        connect(events,rail:GetPropertyChangedSignal("Visible"),function() cancel(binding) end)
+        connect(events,rail.Destroying,function() binding:Destroy() end)
+        return binding
+    end
+
+    connect(shared, input.InputChanged, function(event)
+        local current = owner
+        if not current then return end
+        if current.kind == mouse then
+            if event.UserInputType ~= Enum.UserInputType.MouseMovement then return end
+        elseif current.pointer ~= event then return end
+        if event.UserInputState == Enum.UserInputState.Cancel then cancel(nil) return end
+        local dx = event.Position.X-current.point.X
+        local dy = event.Position.Y-current.point.Y
+        if not current.moved and dx*dx+dy*dy < 16 then return end
+        current.moved = true
+        tap = nil
+        current.move(dx,dy)
+    end)
+    connect(shared, input.InputEnded, function(event)
+        local current = owner
+        if not current or event.UserInputType ~= current.kind then return end
+        if current.kind == touch and event ~= current.pointer then return end
+        owner = nil
+        if current.finish then current.finish() return end
+        local now = os.clock()
+        if current.moved or event.UserInputState == Enum.UserInputState.Cancel or now-current.started > .4 then
+            tap = nil
+            return
+        end
+        if tap and tap.kind == current.kind and tap.target == current.target and now-tap.time <= .36 then
+            local dx = tap.point.X-current.point.X
+            local dy = tap.point.Y-current.point.Y
+            if dx*dx+dy*dy <= 100 then current.target:Reset() return end
+        end
+        tap = {target=current.target, kind=current.kind, time=now, point=current.point}
+    end)
+    connect(shared, input.WindowFocusReleased, function() cancel(nil) end)
+    connect(shared, screen:GetPropertyChangedSignal("AbsoluteSize"), function()
+        cancel(nil)
+        for _,binding in pairs(bindings) do binding:Reapply() end
+    end)
+
+    function manager:Destroy()
+        if closed then return end
+        closed = true
+        cancel(nil)
+        clear(shared)
+        for _,binding in pairs(table.clone(rails)) do binding:Destroy() end
+        for _,binding in pairs(table.clone(bindings)) do binding:Destroy() end
+    end
+    connect(shared, screen.Destroying, function() manager:Destroy() end)
+    return manager
+end
+
+return PanelDrag
+end)()
+-- KITTY_UI_END KittyPanelDrag
+-- KITTY_UI_BEGIN KittyPropertyGrid
+AnimationExport.visual.modules.grid=(function()
+-- Read-only presentation of the supplied property rows. No object or service queries.
+local Grid = {}
+local groups = {
+    {id="Data", label="Dados", keys={"Name","ClassName","Parent"}},
+    {id="Transform", label="Transformação", keys={"Position","Size","CFrame"}},
+    {id="Physics", label="Física", keys={"Anchored","CanCollide"}},
+    {id="Appearance", label="Aparência", keys={"Transparency","Color","Material","Brightness","Range"}},
+    {id="Assets", label="Recursos", keys={"MeshId","TextureID","TextureId","ColorMap","NormalMap",
+        "MetalnessMap","RoughnessMap","AnimationId","SoundId","Asset","Texture"}},
+    {id="Playback", label="Reprodução", keys={"Volume","PlaybackSpeed","Playing"}},
+    {id="Effects", label="Efeitos", keys={"Enabled","Rate","Lifetime","Speed","Attachment0","Attachment1"}},
+    {id="Other", label="Outras propriedades"},
+    {id="Attributes", label="Atributos"},
+}
+local byKey = {}
+for _,group in ipairs(groups) do
+    for _,key in ipairs(group.keys or {}) do byKey[key] = group.id end
+end
+local ROW, HEAD = 23, 25
+local function make(parent, class, props)
+    local o = Instance.new(class)
+    if o:IsA("GuiObject") then o.BorderSizePixel = 0 end
+    for key,value in pairs(props) do o[key] = value end
+    o.Parent = parent
+    return o
+end
+
+local function colorSample(value)
+    local r,g,b = string.match(value,"^%s*([%d%.]+)%s*,%s*([%d%.]+)%s*,%s*([%d%.]+)%s*$")
+    if not r then return nil end
+    r,g,b = tonumber(r),tonumber(g),tonumber(b)
+    if not (r and g and b) or math.max(r,g,b)>1 then return nil end
+    return Color3.new(r,g,b)
+end
+
+local function cell(parent, name, value, x, dx, w, dw, color)
+    local box = make(parent,"TextBox",{
+        Name=name, Text=value, TextEditable=false, ClearTextOnFocus=false, RichText=false,
+        TextWrapped=false, TextTruncate=Enum.TextTruncate.AtEnd, Font=Enum.Font.GothamMedium,
+        TextSize=11, TextColor3=color, TextXAlignment=Enum.TextXAlignment.Left,
+        Position=UDim2.new(x,dx,0,0), Size=UDim2.new(w,dw,1,0), BackgroundTransparency=1,
+    })
+    -- Keep the complete value in Text so keyboard selection copies the original string.
+    box.Focused:Connect(function() box.TextTruncate=Enum.TextTruncate.None end)
+    box.FocusLost:Connect(function() box.TextTruncate=Enum.TextTruncate.AtEnd end)
+    return box
+end
+
+function Grid.new(parent, palette)
+    local api = {}
+    local savedSize,savedPosition = parent.CanvasSize,parent.CanvasPosition
+    local host = make(parent,"Frame",{
+        Name="KittyPropertyGrid", BackgroundTransparency=1, Size=UDim2.new(1,-6,0,0),
+    })
+    local empty = make(host,"TextLabel",{
+        Name="PropertyHint", Position=UDim2.fromOffset(8,0), Size=UDim2.new(1,-16,0,34),
+        BackgroundTransparency=1, Font=Enum.Font.GothamMedium, TextSize=11, TextColor3=palette.muted,
+        TextWrapped=true, TextXAlignment=Enum.TextXAlignment.Left,
+    })
+    local sections,collapsed,filteredCollapse = {},{},{}
+    local needle,closed = "",false
+    local function layout(reset)
+        if closed then return end
+        local flags = needle=="" and collapsed or filteredCollapse
+        local y = 0
+        for _,section in ipairs(sections) do
+            local hidden=flags[section.id]
+            local count=0
+            local headY=y
+            for _,row in ipairs(section.rows) do
+                local matched=needle=="" or row.index:find(needle,1,true)~=nil
+                if matched then count+=1 end
+                row.frame.Visible=matched and not hidden
+                if row.frame.Visible then
+                    row.frame.Position=UDim2.fromOffset(0,headY+HEAD+(count-1)*ROW)
+                end
+            end
+            section.header.Visible=count>0
+            if count>0 then
+                section.header.Position=UDim2.fromOffset(0,y)
+                section.arrow.Text=hidden and "▸" or "▾"
+                section.count.Text=tostring(count)
+                y+=HEAD+(hidden and 0 or count*ROW)
+            end
+        end
+        empty.Visible=y==0
+        if y==0 then
+            empty.Text=#sections==0 and "Selecione um objeto." or "Nenhuma propriedade encontrada."
+            y=34
+        end
+        host.Size=UDim2.new(1,-6,0,y)
+        parent.CanvasSize=UDim2.fromOffset(0,y)
+        if reset then parent.CanvasPosition=Vector2.new(0,0) end
+    end
+    local function clear()
+        for _,section in ipairs(sections) do
+            section.onToggle:Disconnect()
+            section.header:Destroy()
+            for _,row in ipairs(section.rows) do row.frame:Destroy() end
+        end
+        table.clear(sections)
+    end
+    local function addGroup(group, entries)
+        local header=make(host,"TextButton",{
+            Name="PropertyGroup_"..group.id, Text="", Size=UDim2.new(1,0,0,HEAD-1),
+            BackgroundColor3=palette.surface, AutoButtonColor=true,
+        })
+        local function text(name, value, pos, size, color, alignment)
+            return make(header,"TextLabel",{
+                Name=name, Text=value, BackgroundTransparency=1, Font=Enum.Font.GothamMedium,
+                TextSize=11, TextColor3=color, TextXAlignment=alignment, TextTruncate=Enum.TextTruncate.AtEnd,
+                Position=pos, Size=size, Active=false,
+            })
+        end
+        local arrow=text("Arrow","",UDim2.fromOffset(0,0),UDim2.new(0,24,1,0),palette.accent,Enum.TextXAlignment.Center)
+        text("Title",group.label,UDim2.fromOffset(24,0),UDim2.new(1,-66,1,0),palette.text,Enum.TextXAlignment.Left)
+        local count=text("Count","",UDim2.new(1,-42,0,0),UDim2.new(0,34,1,0),palette.muted,Enum.TextXAlignment.Right)
+        local section={id=group.id,header=header,arrow=arrow,count=count,rows={}}
+        table.insert(sections,section)
+        section.onToggle=header.Activated:Connect(function()
+            local flags=needle=="" and collapsed or filteredCollapse
+            flags[group.id]=not flags[group.id]
+            layout(false)
+        end)
+        for _,entry in ipairs(entries) do
+            local frame=make(host,"Frame",{
+                Name="PropertyRow", BackgroundColor3=palette.background, Size=UDim2.new(1,0,0,ROW-1),
+            })
+            make(frame,"Frame",{Name="Divider", Position=UDim2.new(.42,0,0,0),
+                Size=UDim2.new(0,1,1,0), BackgroundColor3=palette.border, BackgroundTransparency=.38})
+            cell(frame,"Key",entry.name,0,12,.42,-18,palette.muted)
+            local swatch=not entry.attribute and entry.name=="Color" and colorSample(entry.value)
+            if swatch then
+                local sample=make(frame,"Frame",{Name="ColorSample",Position=UDim2.new(.42,8,.5,-6),
+                    Size=UDim2.fromOffset(12,12),BackgroundColor3=swatch})
+                make(sample,"UICorner",{CornerRadius=UDim.new(0,3)})
+            end
+            local offset=swatch and 26 or 8
+            local valueColor=entry.value=="true" and palette.accent or palette.text
+            cell(frame,"Value",entry.value,.42,offset,.58,-offset-5,valueColor)
+            table.insert(section.rows,{frame=frame,index=(entry.name.."\n"..entry.value):lower()})
+        end
+    end
+    function api:SetData(entries)
+        if closed then return end
+        clear()
+        local buckets={}
+        for _,entry in ipairs(entries or {}) do
+            local id=entry.attribute and "Attributes" or byKey[entry.name] or "Other"
+            if not buckets[id] then buckets[id]={} end
+            table.insert(buckets[id],entry)
+        end
+        for _,group in ipairs(groups) do
+            if buckets[group.id] then addGroup(group,buckets[group.id]) end
+        end
+        layout(true)
+    end
+    function api:SetFilter(query)
+        if closed then return end
+        local value=tostring(query or ""):lower():match("^%s*(.-)%s*$")
+        if needle==value then return end
+        needle=value
+        table.clear(filteredCollapse)
+        layout(true)
+    end
+    function api:Destroy()
+        if closed then return end
+        closed=true
+        clear()
+        host:Destroy()
+        parent.CanvasSize=savedSize
+        parent.CanvasPosition=savedPosition
+    end
+    layout(true)
+    return api
+end
+
+return Grid
+end)()
+-- KITTY_UI_END KittyPropertyGrid
+-- KITTY_UI_BEGIN KittyExplorer
+AnimationExport.visual.modules.explorer=(function()
+-- Workspace presentation only. Rows, selection and properties come from the existing model.
+local Explorer={}
+local function make(parent,class,name,p)
+    local object=Instance.new(class)
+    object.Name=name
+    if object:IsA("GuiObject") then object.BorderSizePixel=0 end
+    for k,v in pairs(p or {}) do object[k]=v end
+    object.Parent=parent
+    return object
+end
+local function round(obj,r)
+    return make(obj,"UICorner","Corner",{CornerRadius=UDim.new(0,r)})
+end
+local function place(o,x,y,w,h)
+    o.Position=UDim2.fromOffset(x,y)
+    o.Size=UDim2.fromOffset(w,h)
+end
+local function rgb(r,g,b) return Color3.fromRGB(r,g,b) end
+local function text(parent,name,caption,color,size)
+    return make(parent,"TextLabel",name,{Text=caption,TextColor3=color,TextSize=size or 12,
+        BackgroundTransparency=1,Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left,
+        TextTruncate=Enum.TextTruncate.AtEnd,Active=false})
+end
+local function block(parent,name,x,y,w,h,color,angle)
+    local o=make(parent,"Frame",name,{BackgroundColor3=color,Active=false,Rotation=angle or 0})
+    place(o,x,y,w,h)
+    return o
+end
+local kinds={
+    Workspace="world",WorldModel="world",Model="model",Folder="folder",Configuration="folder",
+    MeshPart="mesh",SpecialMesh="mesh",UnionOperation="mesh",WedgePart="part",BasePart="part",
+    Part="part",SpawnLocation="part",Camera="camera",Humanoid="person",Player="person",
+    Animator="play",Animation="play",KeyframeSequence="play",AnimationController="play",
+    Sound="audio",AudioPlayer="audio",ParticleEmitter="star",Trail="star",Beam="star",
+    Sparkles="star",Fire="star",PointLight="star",Attachment="joint",Motor6D="joint",Bone="joint",
+    LocalScript="page",Script="page",ModuleScript="page",Decal="image",Texture="image",ImageLabel="image"
+}
+local gold,blue,mint,plum,pink=rgb(246,199,104),rgb(127,191,250),rgb(99,220,186),rgb(194,160,252),rgb(242,150,191)
+-- Private UI primitives, independent of icon services and external image sheets.
+local function pictogram(icon,kind)
+    for _,child in ipairs(icon:GetChildren()) do child:Destroy() end
+    local function bar(x,y,w,h,c,a) return block(icon,"Line",x,y,w,h,c,a) end
+    local function disk(x,y,d,c)
+        local item=bar(x,y,d,d,c)
+        round(item,d)
+    end
+    if kind=="folder" then
+        round(bar(1,3,6,4,gold),1)
+        round(bar(1,5,14,9,rgb(202,147,73)),2)
+        round(bar(1,6,14,8,gold),2)
+    elseif kind=="model" or kind=="mesh" or kind=="part" or kind=="world" then
+        local c=(kind=="model" and plum) or (kind=="world" and mint) or (kind=="mesh" and pink) or blue
+        for _,y in ipairs({2,11}) do
+            bar(1,y+1,8,1,c,-25);bar(7,y+1,8,1,c,25)
+        end
+        bar(1,5,1,8,c);bar(14,5,1,8,c)
+        bar(1,6,8,1,c,25);bar(7,6,8,1,c,-25);bar(7,8,1,7,c)
+        if kind=="part" then bar(3,8,3,4,c) end
+    elseif kind=="person" then
+        disk(5,1,6,mint);round(bar(2,8,12,7,mint),3)
+    elseif kind=="camera" then
+        round(bar(1,4,11,9,blue),2);bar(4,2,5,3,blue)
+        disk(4,5,6,rgb(47,59,82));bar(12,6,3,5,blue)
+    elseif kind=="play" then
+        for i=0,4 do bar(3+i*2,2+i,2,12-i*2,mint) end
+    elseif kind=="audio" then
+        disk(1,10,5,gold);disk(10,8,5,gold);bar(5,3,1,10,gold)
+        bar(14,2,1,9,gold);bar(5,2,10,2,gold,-10)
+    elseif kind=="star" then
+        bar(1,8,12,2,pink);bar(6,3,2,12,pink);bar(2,8,10,1,pink,45)
+        bar(2,8,10,1,pink,-45);disk(12,1,3,gold)
+    elseif kind=="joint" then
+        disk(2,9,6,mint);disk(9,1,6,mint);bar(3,7,11,2,mint,-48)
+    else
+        local c=kind=="image" and pink or kind=="page" and blue or rgb(179,176,192)
+        round(bar(3,1,10,14,c),1)
+        for y=4,10,3 do bar(5,y,6,1,rgb(55,51,63)) end
+    end
+end
+
+function Explorer.mount(refs,o,dock,ctx)
+    local panel,tree,c=refs.panel,refs.tree,o.palette
+    local set,connect,own=ctx.set,ctx.connect,ctx.own
+    local view={}
+    local function add(parent,class,name,p)
+        return own(make(parent,class,name,p))
+    end
+    local function fieldStyle(field)
+        set(field,{TextColor3=c.text,BackgroundColor3=c.surface,PlaceholderColor3=c.muted,TextSize=12})
+        own(round(field,5))
+        add(field,"UIPadding","Inset",{PaddingLeft=UDim.new(0,9),PaddingRight=UDim.new(0,6)})
+    end
+    local function tag(obj,caption)
+        set(obj,{Text=caption,TextColor3=c.text,BackgroundColor3=c.surface,TextSize=11})
+        own(round(obj,5))
+        local edge=obj:FindFirstChildOfClass("UIStroke")
+        if edge then set(edge,{Transparency=.66}) end
+    end
+    local function selectedStyle(obj,isSelected)
+        obj.TextColor3=isSelected and c.text or c.muted
+        obj.BackgroundColor3=isSelected and rgb(88,71,112) or c.surface
+    end
+    set(panel,{Active=true})
+    own(round(panel,9))
+    set(refs.title,{Text="Explorer",TextSize=16,Font=Enum.Font.GothamBold})
+    local emblem=add(panel,"Frame","HierarchyIcon",{BackgroundTransparency=1})
+    place(emblem,13,12,18,17)
+    block(emblem,"Stem",2,4,1,11,c.accent)
+    for i=0,2 do
+        local x=i==0 and 0 or 8
+        if i>0 then block(emblem,"Elbow",3,i*6+2,6,1,c.accent) end
+        round(block(emblem,"Node",x,i*6,8,5,c.accent),1)
+    end
+    tag(refs.workspaceButton,"Workspace")
+    tag(refs.gameButton,"Jogo")
+    tag(refs.refreshButton,"Atualizar")
+    tag(refs.collapseButton,"›")
+    set(refs.collapseButton,{TextSize=22})
+    tag(refs.searchButton,"Buscar")
+    tag(refs.clearButton,"×")
+    set(refs.clearButton,{TextSize=17,TextColor3=c.muted})
+    tag(refs.copyPathButton,"Copiar")
+    set(refs.copyPathButton,{TextColor3=c.accent})
+    fieldStyle(refs.searchBox)
+    set(refs.searchBox,{PlaceholderText="Filtrar nome ou classe"})
+    set(refs.tree,{CanvasPosition=Vector2.new(0,0),BackgroundColor3=c.background,
+        ScrollingDirection=Enum.ScrollingDirection.XY,ScrollBarImageColor3=c.muted,ScrollBarThickness=5,ClipsDescendants=true})
+    set(refs.helpLabel,{Text="Enter busca em toda a raiz",TextWrapped=false,TextSize=10,TextTruncate=Enum.TextTruncate.AtEnd})
+    set(refs.status,{TextSize=10,TextWrapped=false,TextTruncate=Enum.TextTruncate.AtEnd,TextColor3=c.muted})
+    local selectedBar=add(panel,"TextBox","SelectionPath",{Text="",TextEditable=false,ClearTextOnFocus=false,
+        Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd})
+    fieldStyle(selectedBar)
+    selectedBar.TextSize=11
+    connect(selectedBar.Focused,function() selectedBar.TextTruncate=Enum.TextTruncate.None end)
+    connect(selectedBar.FocusLost,function() selectedBar.TextTruncate=Enum.TextTruncate.AtEnd end)
+    local propFilter=add(panel,"TextBox","PropertyFilter",{Text="",PlaceholderText="Filtrar propriedades",ClearTextOnFocus=false,
+        Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left})
+    fieldStyle(propFilter)
+    local tab=add(panel,"TextButton","PropertyMode",{Font=Enum.Font.GothamMedium,AutoButtonColor=true})
+    tag(tab,"Texto")
+    local gridHost=add(panel,"ScrollingFrame","PropertyTable",{BackgroundColor3=c.background,ClipsDescendants=true,
+        ScrollBarImageColor3=c.muted,ScrollBarThickness=4,CanvasSize=UDim2.fromOffset(0,0),
+        CanvasPosition=Vector2.new(0,0),ScrollingDirection=Enum.ScrollingDirection.Y,AutomaticCanvasSize=Enum.AutomaticSize.None})
+    local grid=o.grid.new(gridHost,c)
+    local splitter=add(panel,"Frame","PropertiesSplitter",{Active=true,BackgroundTransparency=1})
+    local rule=block(splitter,"Separator",0,5,1,1,c.border)
+    local grip=block(splitter,"Grip",0,4,40,3,c.muted)
+    round(grip,2)
+    local properties=ctx.propertiesTitle
+    properties.Text="Propriedades"
+    properties.Font=Enum.Font.GothamBold
+    properties.TextSize=13
+    properties.TextTruncate=Enum.TextTruncate.AtEnd
+    local raw,ratio,dragging=false,.56,nil
+    local rowH,pool,list,display,w,h,available,treeHeight=24,{},{},{},336,500,0,0
+    local lastSelected,current,activeSearch,latestReport,closed=nil,nil,"","",false
+    local storedTop=0
+    local empty=add(tree,"TextLabel","NoMatch",{Text="Nenhum resultado",TextSize=12,Font=Enum.Font.GothamMedium,
+        TextColor3=c.muted,BackgroundTransparency=1,Visible=false})
+    local function rowStyle(slot)
+        local picked=slot.row~=nil and slot.row.object==current
+        slot.pick.BackgroundColor3=picked and rgb(82,65,108) or slot.hover and c.surface or c.background
+        slot.pick.BackgroundTransparency=(picked or slot.hover) and 0 or 1
+        slot.stripe.Visible=picked
+        slot.label.TextColor3=picked and rgb(253,249,255) or c.text
+        slot.kind.TextColor3=picked and rgb(223,210,245) or c.muted
+    end
+    local function newSlot()
+        local slot={}
+        local pick=add(tree,"TextButton","Node",{Text="",AutoButtonColor=false,BackgroundTransparency=1,ClipsDescendants=true})
+        slot.pick=pick
+        round(pick,4)
+        slot.stripe=block(pick,"Highlight",0,3,3,rowH-6,c.accent)
+        slot.stem=block(pick,"Stem",0,0,1,rowH,c.border)
+        slot.guides={}
+        slot.elbow=block(pick,"Branch",0,12,9,1,c.border)
+        slot.icon=make(pick,"Frame","ClassIcon",{BackgroundTransparency=1})
+        slot.label=text(pick,"NodeName","",c.text,12)
+        slot.kind=text(pick,"ClassName","",c.muted,10)
+        slot.kind.TextXAlignment=Enum.TextXAlignment.Right
+        slot.arrow=add(tree,"TextButton","Expand",{Font=Enum.Font.GothamBold,BackgroundTransparency=1,
+            TextSize=13,Text="",TextColor3=c.muted,ZIndex=2})
+        local function expand()
+            if slot.row and slot.arrow.Visible then
+                lastSelected=nil
+                o.toggle(slot.row.object)
+            end
+        end
+        connect(slot.arrow.Activated,expand)
+        connect(pick.Activated,function()
+            if closed or not slot.row then return end
+            local now=os.clock()
+            local obj=slot.row.object
+            if lastSelected and lastSelected.object==obj and now-lastSelected.at<.34 and slot.arrow.Visible then
+                expand()
+            else
+                lastSelected={object=obj,at=now}
+                o.choose(obj)
+            end
+        end)
+        connect(pick.MouseEnter,function() slot.hover=true;rowStyle(slot) end)
+        connect(pick.MouseLeave,function() slot.hover=false;rowStyle(slot) end)
+        return slot
+    end
+    -- Keep only a viewport of buttons. All callbacks use the current row, never a captured index.
+    local totalWidth=0
+    local function draw()
+        if closed then return end
+        local count=math.ceil(treeHeight/rowH)+2
+        local offset=math.max(0,math.floor(tree.CanvasPosition.Y/rowH)-1)
+        for i=1,math.max(#pool,math.min(#display,count)) do
+            local n=offset+i
+            local row=i<=count and display[n] or nil
+            local s=pool[i]
+            if not s then s=newSlot();pool[i]=s end
+            s.pick.Visible=row~=nil
+            s.arrow.Visible=false
+            if s.row~=row then s.hover=false end
+            s.row=row
+            if row then
+                local x=6+math.min(48,row.depth or 0)*15
+                local kind=kinds[row.className] or "other"
+                local classW=(row.name==row.className) and 0 or math.min(106,math.max(58,#row.className*6+6))
+                place(s.pick,2,(n-1)*rowH,totalWidth-10,rowH-1)
+                s.arrow.Visible=row.expandable==true and not row.searchResult
+                s.arrow.Text=row.expanded and "▾" or "▸"
+                place(s.arrow,x+2,(n-1)*rowH,19,rowH-1)
+                s.stem.Visible=x>6;s.elbow.Visible=x>6
+                local after=display[n+1]
+                local continuation=after and after.depth>=row.depth
+                place(s.stem,x-6,0,1,continuation and rowH or 12)
+                place(s.elbow,x-6,11,7,1)
+                local depth=math.min(row.depth,48)
+                local guides=math.min(8,math.max(0,depth-1))
+                for j=1,math.max(#s.guides,guides) do
+                    if not s.guides[j] then
+                        s.guides[j]=block(s.pick,"Guide",0,0,1,rowH,c.border)
+                        s.guides[j].BackgroundTransparency=.35
+                    end
+                    s.guides[j].Visible=j<=guides
+                    if j<=guides then place(s.guides[j],x-6-j*15,0,1,rowH) end
+                end
+                place(s.icon,x+21,3,16,16)
+                if s.shape~=kind then pictogram(s.icon,kind);s.shape=kind end
+                s.label.Text=row.name
+                s.label.Font=row.depth==0 and not row.searchResult and Enum.Font.GothamBold or Enum.Font.GothamMedium
+                place(s.label,x+44,0,math.max(42,totalWidth-x-70-classW),rowH-1)
+                s.kind.Text=classW>0 and row.className or ""
+                place(s.kind,totalWidth-classW-20,0,classW,rowH-1)
+                rowStyle(s)
+            end
+        end
+        empty.Visible=#display==0
+    end
+    local function extent()
+        totalWidth=w-16
+        for _,r in ipairs(display) do totalWidth=math.max(totalWidth,math.min(r.depth or 0,48)*15+260) end
+        tree.CanvasSize=UDim2.fromOffset(totalWidth,#display*rowH+6)
+        local pos=tree.CanvasPosition
+        tree.CanvasPosition=Vector2.new(math.clamp(pos.X,0,math.max(0,totalWidth-w+16)),
+            math.clamp(pos.Y,0,math.max(0,#display*rowH+6-treeHeight)))
+        draw()
+    end
+    local filtering=false
+    local baseRows,baseReport,baseTop
+    local function filter()
+        if closed then return end
+        local q=refs.searchBox.Text:lower()
+        if q=="" and activeSearch~="" and baseRows then
+            list,latestReport,activeSearch=baseRows,baseReport,""
+            storedTop=baseTop
+            filtering=true
+        end
+        local localOnly=q~="" and q~=activeSearch
+        local matches=0
+        if localOnly then
+            if not filtering then storedTop=tree.CanvasPosition.Y end
+            local ancestors,keep={},{}
+            for i,r in ipairs(list) do
+                local level=(r.depth or 0)+1
+                ancestors[level]=i
+                if r.name:lower():find(q,1,true) or r.className:lower():find(q,1,true) then
+                    for j=1,level do if ancestors[j] then keep[ancestors[j]]=true end end
+                    matches+=1
+                end
+            end
+            display={}
+            for i,r in ipairs(list) do if keep[i] then table.insert(display,r) end end
+            tree.CanvasPosition=Vector2.new(0,0)
+        else
+            display=list
+            if filtering then tree.CanvasPosition=Vector2.new(0,storedTop) end
+        end
+        filtering=localOnly
+        refs.status.Text=localOnly and (matches.." na lista  ·  Enter para buscar na raiz") or latestReport
+        refs.helpLabel.Text=activeSearch~="" and "Resultados da busca" or "Árvore"
+        extent()
+    end
+    function view:SetRows(rows,report,selected,searchTerm,gameRoot)
+        if not searchTerm or searchTerm=="" then
+            baseRows,baseReport,baseTop=rows,report,0
+        elseif activeSearch=="" then
+            baseTop=filtering and storedTop or tree.CanvasPosition.Y
+        end
+        list=rows
+        current=selected
+        latestReport=report
+        local changed=activeSearch~=(searchTerm or "") or self.gameRoot~=gameRoot
+        activeSearch=searchTerm or ""
+        self.gameRoot=gameRoot
+        selectedStyle(refs.workspaceButton,not gameRoot);selectedStyle(refs.gameButton,gameRoot)
+        if changed then storedTop=0;tree.CanvasPosition=Vector2.new(0,0) end
+        filter()
+    end
+    function view:Select(object,path,entries)
+        current=object
+        selectedBar.Text=path or ""
+        grid:SetData(entries or {})
+        for _,s in ipairs(pool) do rowStyle(s) end
+    end
+    connect(refs.searchBox:GetPropertyChangedSignal("Text"),filter)
+    connect(tree:GetPropertyChangedSignal("CanvasPosition"),draw)
+    connect(propFilter:GetPropertyChangedSignal("Text"),function() grid:SetFilter(propFilter.Text) end)
+    local function setMode()
+        gridHost.Visible=not raw
+        propFilter.Visible=not raw
+        ctx.detailsView.Visible=raw
+        tab.Text=raw and "Tabela" or "Texto"
+    end
+    connect(tab.Activated,function() raw=not raw;setMode();dock:Relayout() end)
+    setMode()
+    local function split()
+        local rowsH=math.clamp(math.floor(available*ratio),72,available-72)
+        treeHeight=rowsH
+        local mid=133+rowsH
+        place(tree,8,133,w-16,rowsH)
+        place(splitter,8,mid,w-16,12)
+        place(rule,0,5,w-16,1);place(grip,(w-56)*.5,4,40,3)
+        place(properties,12,mid+13,w-96,27)
+        place(tab,w-78,mid+14,66,23)
+        place(propFilter,10,mid+45,w-20,26)
+        place(gridHost,8,mid+78,w-16,h-mid-118)
+        place(ctx.detailsView,8,mid+43,w-16,h-mid-83)
+        refs.details.Position=UDim2.fromOffset(5,4)
+        refs.details.Size=UDim2.new(1,-14,0,math.max(1,h-mid-91))
+        extent()
+    end
+    local input=o.input
+    if input then
+        connect(splitter.InputBegan,function(e)
+            if dragging or (e.UserInputType~=Enum.UserInputType.MouseButton1 and e.UserInputType~=Enum.UserInputType.Touch) then return end
+            dragging={pointer=e,touch=e.UserInputType==Enum.UserInputType.Touch,y=e.Position.Y,height=treeHeight}
+            grip.BackgroundColor3=c.accent
+            if dock.move then dock.move:Focus() end
+        end)
+        local function release()
+            dragging=nil
+            grip.BackgroundColor3=c.muted
+        end
+        connect(input.InputChanged,function(e)
+            if not dragging then return end
+            if dragging.touch then
+                if e~=dragging.pointer then return end
+            elseif e.UserInputType~=Enum.UserInputType.MouseMovement then return end
+            if e.UserInputState==Enum.UserInputState.Cancel then release();return end
+            local delta=(e.Position.Y-dragging.y)/math.max(.01,refs.scale.Scale)
+            ratio=math.clamp((dragging.height+delta)/available,72/available,1-72/available)
+            split()
+        end)
+        connect(input.InputEnded,function(e)
+            if dragging and (dragging.pointer==e or (not dragging.touch and e.UserInputType==Enum.UserInputType.MouseButton1)) then release() end
+        end)
+        connect(input.WindowFocusReleased,release)
+        connect(panel:GetPropertyChangedSignal("Visible"),release)
+    end
+    function view:Layout(width,height)
+        w,h=width,height
+        place(refs.title,39,5,w-114,31)
+        place(refs.collapseButton,w-39,6,29,27)
+        local controlW=math.floor((w-118)/2)
+        place(refs.workspaceButton,10,41,controlW,26)
+        place(refs.gameButton,16+controlW,41,controlW,26)
+        place(refs.refreshButton,w-92,41,82,26)
+        place(refs.searchBox,10,76,w-132,29)
+        place(refs.clearButton,w-116,76,28,29)
+        place(refs.searchButton,w-82,76,72,29)
+        place(refs.helpLabel,12,109,104,20)
+        place(refs.status,116,109,w-126,20)
+        refs.status.TextXAlignment=Enum.TextXAlignment.Right
+        place(empty,6,6,w-28,26)
+        place(selectedBar,10,h-34,w-94,26)
+        place(refs.copyPathButton,w-78,h-34,68,26)
+        available=h-251
+        split()
+    end
+    function view:Destroy()
+        closed=true
+        grid:Destroy()
+        table.clear(pool)
+    end
+    return view
+end
+return Explorer
+end)()
+-- KITTY_UI_END KittyExplorer
 -- KITTY_UI_BEGIN KittyBrand
 AnimationExport.visual.modules.brand=(function()
 -- Passive, local UI artwork. The same texture is shared by the shell and both drawers.
@@ -6718,8 +7674,29 @@ do
     local v=AnimationExport.visual
     v.palette={background=TH.bg,surface=TH.panel,border=TH.line,text=TH.text,muted=TH.sub,accent=TH.accent}
     v.brand=v.modules.brand.new()
+    function v.bind(panel,reserved,height,rightInset,modal)
+        local handle=Instance.new("Frame")
+        handle.Name="WindowGrip"
+        handle.BackgroundTransparency=1
+        handle.BorderSizePixel=0
+        handle.Size=UDim2.new(1,-reserved,0,height)
+        handle.ZIndex=450
+        handle.Parent=panel
+        for i=0,5 do
+            local dot=Instance.new("Frame")
+            dot.BorderSizePixel=0
+            dot.Active=false
+            dot.ZIndex=451
+            dot.BackgroundColor3=TH.sub
+            dot.BackgroundTransparency=.28
+            dot.Size=UDim2.fromOffset(3,3)
+            dot.Position=UDim2.new(1,-16+(i%2)*6,0,math.min(21,height/2)-7+math.floor(i/2)*6)
+            dot.Parent=handle
+        end
+        return v.drag:Bind(panel,handle,{topInset=36,rightInset=rightInset,raise=not modal}),handle
+    end
     function v.attach(name,builder)
-        local ok,adapter,problem=pcall(builder,v[name],{paint=v.brand.paint})
+        local ok,adapter,problem=pcall(builder,v[name],{paint=v.brand.paint,bind=v.bind,drag=v.drag})
         if ok and adapter then v.adapters[name]=adapter;return adapter end
         warn("[Kitty] Interface clássica em "..name..". "..tostring(ok and problem or adapter))
         return nil
@@ -6730,21 +7707,25 @@ do
         panel.Active=true
         local scale=Instance.new("UIScale")
         scale.Parent=panel
+        local move
         local function fit()
             local size=screen.AbsoluteSize
             if size.X<1 or size.Y<1 then return end
             scale.Scale=math.min(1,math.max(1,size.X-24)/width,math.max(1,size.Y-32)/height)
             panel.Position=UDim2.fromScale(.5,.5)
+            if move then move:Reapply() end
         end
         AddConn(screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit))
         AddConn(panel:GetPropertyChangedSignal("Visible"):Connect(function()if panel.Visible then fit() end end))
         fit()
+        move=v.bind(panel,38,panel==v.diagnostics and 41 or 28,0,true)
     end
     function v.dispose()
         for _,key in ipairs({"workspace","export","main","splash"}) do
             local a=v.adapters[key]
             if a then pcall(function() a:Destroy() end) end
         end
+        if v.drag then v.drag:Destroy() end
         v.brand.Destroy()
         table.clear(v.adapters)
     end
@@ -6917,13 +7898,14 @@ end
 local gui = mk("ScreenGui", { Name = "Kitty_MovesetStudio", ResetOnSpawn = false, IgnoreGuiInset = true,
     DisplayOrder = 999998, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
 gui:SetAttribute("KittyInternal",true)
-gui:SetAttribute("KittyRevision","5.9.0")
+gui:SetAttribute("KittyRevision","5.9.1")
 gui:SetAttribute("KittyAutoCapable",true)
 pcall(function() gui.Parent = guiParent() end)
 if not gui.Parent then pcall(function() gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end) end
 
 do
     local v=AnimationExport.visual
+    v.drag=v.modules.drag.new(gui,UserInputService)
     local ok,card=pcall(v.modules.shell.mountSplash,gui,{
         palette=v.palette,paint=v.brand.paint,version="v"..AnimationExport.version,
         subtitle="Moveset & Export",status="Preparando os painéis…",fadeSeconds=.25,
@@ -6939,7 +7921,7 @@ edge(root, TH.accent, 2)
 -- top bar
 local bar = mk("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = TH.panel, BorderSizePixel = 0 }, root)
 edge(bar, TH.line, 1)
-AnimationExport.visual.main.title=label(bar, "Moveset & Export  ·  v5.9.0", { Size = UDim2.new(0, 240, 1, 0), Position = UDim2.fromOffset(10, 0), TextSize = 13 })
+AnimationExport.visual.main.title=label(bar, "Moveset & Export  ·  v5.9.1", { Size = UDim2.new(0, 240, 1, 0), Position = UDim2.fromOffset(10, 0), TextSize = 13 })
 local enableBtn = button(bar, masterEnabled and "ATIVADO" or "DESATIVADO",
     { Size = UDim2.fromOffset(78, 22), Position = UDim2.fromOffset(250, 4),
       BackgroundColor3 = masterEnabled and TH.green or TH.card, TextColor3 = masterEnabled and TH.bg or TH.text })
@@ -6953,24 +7935,6 @@ AnimationExport.visual.main.autoShortcut=button(bar,"AUTO",{Size=UDim2.fromOffse
     if AnimationExport.open then AnimationExport.open() end
 end)
 AnimationExport.visual.main.closeButton=button(bar, "X", { Size = UDim2.fromOffset(24, 22), Position = UDim2.new(1, -30, 0, 4), TextColor3 = TH.red }, function() root.Visible = false end)
-do
-    local dragging, ds, sp
-    bar.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = true; ds = i.Position; sp = root.Position end end)
-    bar.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end end)
-    AddConn(UserInputService.InputChanged:Connect(function(i)
-        if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then
-            local d = i.Position - ds
-            if AnimationExport.visual.adapters.main then
-                local size=gui.AbsoluteSize
-                root.Position=UDim2.fromOffset(math.clamp(sp.X.Offset+d.X,0,math.max(0,size.X-root.AbsoluteSize.X-32)),
-                    math.clamp(sp.Y.Offset+d.Y,0,math.max(0,size.Y-root.AbsoluteSize.Y)))
-            else
-                root.Position = UDim2.new(sp.X.Scale, sp.X.Offset + d.X, sp.Y.Scale, sp.Y.Offset + d.Y)
-            end
-        end
-    end))
-end
-
 -- Runtime capabilities describe availability, not a promise that an asset is permitted.
 do
     local panel=mk("Frame",{Name="KittyDiagnostics",Size=UDim2.fromOffset(690,430),
@@ -7584,19 +8548,6 @@ local caBar = mk("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = TH
 edge(caBar, TH.line, 1)
 label(caBar, "CUSTOM ATTACKS", { Size = UDim2.new(1, -60, 1, 0), Position = UDim2.fromOffset(10, 0), TextSize = 12 })
 button(caBar, "X", { Size = UDim2.fromOffset(24, 20), Position = UDim2.new(1, -28, 0, 4), TextColor3 = TH.red }, function() caRoot.Visible = false end)
-do
-    local dragging, ds, sp
-    caBar.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = true; ds = i.Position; sp = caRoot.Position end end)
-    caBar.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end end)
-    AddConn(UserInputService.InputChanged:Connect(function(i)
-        if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then
-            local d = i.Position - ds
-            local size=gui.AbsoluteSize
-            local hx,hy=math.max(0,(size.X-caRoot.AbsoluteSize.X)/2),math.max(0,(size.Y-caRoot.AbsoluteSize.Y)/2)
-            caRoot.Position=UDim2.new(.5,math.clamp(sp.X.Offset+d.X,-hx,hx),.5,math.clamp(sp.Y.Offset+d.Y,-hy,hy))
-        end
-    end))
-end
 customAtkBtn.MouseButton1Click:Connect(function() caRoot.Visible = not caRoot.Visible end)
 
 local caBody = mk("Frame", { Size = UDim2.new(1, -16, 1, -36), Position = UDim2.fromOffset(8, 32), BackgroundTransparency = 1 }, caRoot)
@@ -7730,6 +8681,8 @@ do
         local slot=selSlotObj()
         layout:SetEmpty(next(moveset)==nil)
         layout:SetPropertyRows(slot and slot.props and #slot.props or 0)
+    else
+        v.bind(root,28,28,32)
     end
 end
 
@@ -14689,12 +15642,16 @@ local KittyWorkspaceBrowser = (function()
         end
         function model:describe(object)
             if not object then return "Selecione um objeto para consultar suas propriedades." end
-            local lines={self:path(object),"Classe: "..class(object),""}
+            local fullPath=self:path(object)
+            local lines={fullPath,"Classe: "..class(object),""}
+            local fields={}
             for _,key in ipairs(properties) do
                 local value=read(object,key)
                 if value~=nil then
                     local rendered=(key=="Parent" and self:path(value)) or text(value)
-                    lines[#lines+1]=key.." = "..rendered:sub(1,1800)
+                    local formatted=rendered:sub(1,1800)
+                    fields[#fields+1]={name=key,value=formatted}
+                    lines[#lines+1]=key.." = "..formatted
                 end
             end
             local ok, attributes=pcall(function()return object:GetAttributes()end)
@@ -14704,10 +15661,12 @@ local KittyWorkspaceBrowser = (function()
                 if #keys>0 then lines[#lines+1]="";lines[#lines+1]="Atributos:" end
                 for index,key in ipairs(keys) do
                     if index>100 then lines[#lines+1]="... atributos adicionais omitidos";break end
-                    lines[#lines+1]=text(key).." = "..text(attributes[key]):sub(1,1800)
+                    local formatted=text(attributes[key]):sub(1,1800)
+                    fields[#fields+1]={name=text(key),value=formatted,attribute=true}
+                    lines[#lines+1]=text(key).." = "..formatted
                 end
             end
-            return table.concat(lines,"\n")
+            return table.concat(lines,"\n"),fields,fullPath
         end
         function model:setRoot(object)
             self.root=object;self.expanded=setmetatable({}, {__mode="k"});self.childHints=setmetatable({}, {__mode="k"});self.expanded[object]=true;self.selected=nil
@@ -14770,7 +15729,7 @@ end)()
 
 -- The collapsed Workspace tab mounts at startup. Tree reads begin on open.
 AnimationExport.openWorkspace = (function()
-    local panel,model,tree,details,status,searchBox,render,scale,dock
+    local panel,model,tree,details,status,searchBox,render,scale,dock,initialized
     local generation=0
     local function formatReport(rows,report)
         return tostring(#rows).." objetos exibidos"..(report.searched and (" | "..report.searched.." examinados") or "")
@@ -14788,7 +15747,11 @@ AnimationExport.openWorkspace = (function()
     end
     local function choose(object)
         model.selected=object
-        details.Text=model:describe(object)
+        local description,fields,path=model:describe(object)
+        details.Text=description
+        if dock and dock:IsAttached() and dock.view then
+            dock.view:Select(object,path,fields)
+        end
     end
     local function refresh()
         generation+=1;searchBox.Text=""
@@ -14805,10 +15768,11 @@ AnimationExport.openWorkspace = (function()
                 return model:search(query,function()return request~=generation or not panel.Parent or not panel.Visible end,task.wait)
             end)
             if request~=generation or not panel.Parent or not panel.Visible then return end
-            if ok then render(rows,report) else status.Text="Busca interrompida: "..tostring(rows):sub(1,250) end
+            if ok then render(rows,report,query:lower()) else status.Text="Busca interrompida: "..tostring(rows):sub(1,250) end
         end)
     end
     local function create()
+        initialized=false
         panel=mk("Frame",{Name="KittyWorkspaceExplorer",Size=UDim2.fromOffset(820,584),
             AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundColor3=TH.bg,
             BorderSizePixel=0,Visible=false,ZIndex=370},gui)
@@ -14849,7 +15813,12 @@ AnimationExport.openWorkspace = (function()
         model=KittyWorkspaceBrowser.new(Workspace,{exclude=function(object)
             return object==gui
         end})
-        render=function(rows,report)
+        render=function(rows,report,term)
+            initialized=true
+            if dock and dock:IsAttached() and dock.view then
+                dock.view:SetRows(rows,formatReport(rows,report),model.selected,term,model.root==game)
+                return
+            end
             for _,child in ipairs(tree:GetChildren()) do child:Destroy() end
             local attached=dock and dock:IsAttached()
             local rowHeight=attached and dock.rowHeight or 25
@@ -14884,12 +15853,20 @@ AnimationExport.openWorkspace = (function()
                 helpLabel=helpLabel,tree=tree,details=details,status=status,copyPathButton=copyPathButton,
             },{
                 palette=visual.palette,
-                logoImage=visual.logoImage,width=336,topInset=58,
+                logoImage=visual.logoImage,width=374,topInset=58,bottomInset=12,
+                explorer=visual.modules.explorer,grid=visual.modules.grid,input=UserInputService,
+                bind=visual.bind,choose=choose,
+                toggle=function(object)
+                    generation+=1
+                    model:toggle(object)
+                    render(model:rows())
+                end,
                 onOpen=function() AnimationExport.openWorkspace() end,
             })
             if ok then dock=result else warn("[Kitty] Workspace em modo clássico. "..tostring(result)) end
             visual.adapters.workspace=dock
         end
+        AddConn(searchBox:GetPropertyChangedSignal("Text"):Connect(function() generation+=1 end))
         resize()
     end
     -- Build the collapsed controls once. The model constructor only initializes
@@ -14905,7 +15882,10 @@ AnimationExport.openWorkspace = (function()
     return function()
         if not AnimationExport.alive then return end
         if not panel or not panel.Parent then create() end
-        panel.Visible=true;resize();refresh()
+        panel.Visible=true
+        resize()
+        if dock and dock:IsAttached() and dock.move then dock.move:Focus() end
+        if not initialized or not (dock and dock:IsAttached() and dock.view) then refresh() end
         if not model.selected then choose(model.root) end
     end
 end)()
@@ -14939,7 +15919,7 @@ do
         fitExportDialog()
         if Workspace.CurrentCamera then AddConn(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fitExportDialog)) end
         AddConn(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(fitExportDialog))
-        AnimationExport.visual.export.title=label(dialog, "Export  ·  v5.9.0", {
+        AnimationExport.visual.export.title=label(dialog, "Export  ·  v5.9.1", {
             Size = UDim2.fromOffset(220,26), Position = UDim2.fromOffset(16, 10), TextSize = 15,
         })
         AnimationExport.visual.export.closeButton=button(dialog, "X", { Size = UDim2.fromOffset(28, 24), Position = UDim2.new(1, -40, 0, 10), TextColor3 = TH.red }, function()
@@ -15124,6 +16104,8 @@ do
         function E.open()
             fitExportDialog()
             dialog.Visible = true
+            local active=E.visual.adapters.export
+            if active and active.move then active.move:Focus() end
             refreshTargets()
         end
         local elapsed = 0
@@ -17188,7 +18170,9 @@ do
             if e.historyButton then table.insert(e.legacyHidden,e.historyButton) end
         end
         -- KITTY_BIND_EXPORT_END
-        E.visual.attach("export",E.visual.modules.lateral.attachExport)
+        if not E.visual.attach("export",E.visual.modules.lateral.attachExport) then
+            E.visual.bind(dialog,530,38,32)
+        end
     end
     mountAnimationExporter()
     local splash=AnimationExport.visual.adapters.splash
